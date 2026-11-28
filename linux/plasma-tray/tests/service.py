@@ -16,13 +16,15 @@ if bus.name_has_owner('org.kde.StatusNotifierWatcher'):
 name = dbus.service.BusName('io.whatsappcompanion.Test', bus)
 watcher_name = dbus.service.BusName('org.kde.StatusNotifierWatcher', bus, do_not_queue=True)
 source = 'io.whatsappcompanion.Test/StatusNotifierItem'
-registered = [source]
+other_source = 'io.whatsappcompanion.Test/OtherItem'
+registered = [other_source, source]
 if '--electron' in sys.argv:
     registered = []
 counts = [0, 0, 0]
 arm_mode = 'success'
 armed_until = 0
 icon_version = 0
+other_reads = [0, 0]
 
 
 class Watcher(dbus.service.Object):
@@ -34,7 +36,17 @@ class Watcher(dbus.service.Object):
 
     @dbus.service.method('org.kde.StatusNotifierWatcher', in_signature='s', sender_keyword='sender')
     def RegisterStatusNotifierItem(self, service, sender=None):
-        registered.append(str(sender) + service if service.startswith('/') else service + '/StatusNotifierItem')
+        item = str(sender) + service if service.startswith('/') else service + '/StatusNotifierItem'
+        registered.append(item)
+        self.StatusNotifierItemRegistered(item)
+
+    @dbus.service.signal('org.kde.StatusNotifierWatcher', signature='s')
+    def StatusNotifierItemRegistered(self, item):
+        pass
+
+    @dbus.service.signal('org.kde.StatusNotifierWatcher', signature='s')
+    def StatusNotifierItemUnregistered(self, item):
+        pass
 
     @dbus.service.method('org.kde.StatusNotifierWatcher', in_signature='s')
     def RegisterStatusNotifierHost(self, host):
@@ -42,6 +54,10 @@ class Watcher(dbus.service.Object):
 
 
 class Item(dbus.service.Object):
+    @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='ss', out_signature='v')
+    def Get(self, iface, prop):
+        return self.GetAll(iface)[prop]
+
     @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='s', out_signature='a{sv}')
     def GetAll(self, iface):
         return {'Title': '', 'Id': 'WhatsApp Companion_status_icon_1', 'Status': 'Active',
@@ -54,13 +70,24 @@ class Item(dbus.service.Object):
 
     @dbus.service.method('org.kde.StatusNotifierItem', in_signature='ii')
     def Activate(self, x, y):
-        global armed_until
         counts[0 if time.monotonic() < armed_until else 1] += 1
-        armed_until = 0
 
     @dbus.service.signal('org.kde.StatusNotifierItem')
     def NewIcon(self):
         pass
+
+
+class OtherItem(dbus.service.Object):
+    @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='ss', out_signature='v')
+    def Get(self, iface, prop):
+        assert iface == 'org.kde.StatusNotifierItem' and prop == 'Id'
+        other_reads[0] += 1
+        return 'OtherApp_status_icon_1'
+
+    @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='s', out_signature='a{sv}')
+    def GetAll(self, iface):
+        other_reads[1] += 1
+        return {'Id': 'OtherApp_status_icon_1', 'ToolTip': 'Unrelated private preview'}
 
 
 class Menu(dbus.service.Object):
@@ -110,8 +137,22 @@ class Menu(dbus.service.Object):
         icon_version += 1
         objects[1].NewIcon()
 
+    @dbus.service.method('io.whatsappcompanion.Test', out_signature='ii')
+    def OtherReads(self):
+        return tuple(other_reads)
 
-objects = [Watcher(bus, '/StatusNotifierWatcher'), Item(bus, '/StatusNotifierItem'), Menu(bus, '/Menu')]
+    @dbus.service.method('io.whatsappcompanion.Test', in_signature='b')
+    def SetRegistered(self, present):
+        if present and source not in registered:
+            registered.append(source)
+            objects[0].StatusNotifierItemRegistered(source)
+        elif not present and source in registered:
+            registered.remove(source)
+            objects[0].StatusNotifierItemUnregistered(source)
+
+
+objects = [Watcher(bus, '/StatusNotifierWatcher'), Item(bus, '/StatusNotifierItem'),
+           Menu(bus, '/Menu'), OtherItem(bus, '/OtherItem')]
 env = {**os.environ, 'QT_QPA_PLATFORM': 'offscreen', 'QT_QUICK_BACKEND': 'software'}
 command = (['node', os.path.join(os.path.dirname(__file__), 'electron.mjs')] if '--electron' in sys.argv
            else ['/usr/bin/python3', os.path.join(os.path.dirname(__file__), 'verify.py')])

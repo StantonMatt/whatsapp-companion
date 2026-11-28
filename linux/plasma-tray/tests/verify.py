@@ -46,6 +46,14 @@ until(lambda: sni.property('available'))
 until(lambda: len(sni.property('menu').toVariant()) == 5)
 assert sni.property('title') == 'WhatsApp Companion'
 assert sni.property('subtitle') == 'Fixture tooltip'
+assert menu.OtherReads()[0] >= 1 and menu.OtherReads()[1] == 0
+menu.SetRegistered(False)
+until(lambda: not sni.property('available'), ms=1000)
+assert not sni.property('menu').toVariant() and sni.property('menuPath') == ''
+menu.SetRegistered(True)
+until(lambda: sni.property('available') and len(sni.property('menu').toVariant()) == 5, ms=1000)
+assert menu.OtherReads()[0] >= 3 and menu.OtherReads()[1] == 0
+print('PASS Id-only discovery for unrelated apps; watcher signals remove and rediscover our item within 1 s')
 start = time.monotonic()
 sni.show()
 until(lambda: menu.Counts()[0] == 1)

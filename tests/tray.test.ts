@@ -87,8 +87,8 @@ test('the Plasma hover menu action only shows, while a normal tray click still a
   expect(open).toHaveBeenCalledTimes(3);
 });
 
-test('a hidden drag reveal arm makes exactly one activation show, including after menu refresh', () => {
-  vi.spyOn(performance, 'now').mockReturnValue(100);
+test('a hidden drag reveal arm keeps overlapping activations show-only until expiry, including after menu refresh', () => {
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(100);
   const open = vi.fn(), activate = vi.fn();
   const companion = createCompanionTray('/assets', {
     open, activate, notifications: () => false, startAtLogin: () => false,
@@ -100,8 +100,11 @@ test('a hidden drag reveal arm makes exactly one activation show, including afte
   const click = tray.on.mock.calls.find(([event]: any[]) => event === 'click')[1];
   arm.click(); companion.refresh(); click();
   expect(open).toHaveBeenCalledOnce(); expect(activate).not.toHaveBeenCalled();
-  click(); expect(activate).toHaveBeenCalledOnce();
-  arm.click(); click(); expect(open).toHaveBeenCalledTimes(2);
+  clock.mockReturnValue(3099); click();
+  expect(open).toHaveBeenCalledTimes(2); expect(activate).not.toHaveBeenCalled();
+  clock.mockReturnValue(3100); click();
+  expect(open).toHaveBeenCalledTimes(2); expect(activate).toHaveBeenCalledOnce();
+  arm.click(); click(); expect(open).toHaveBeenCalledTimes(3);
 });
 
 test('an unconsumed arm expires after three seconds and Open remains show-only', () => {

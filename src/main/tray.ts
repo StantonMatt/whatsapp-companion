@@ -29,7 +29,6 @@ export function createCompanionTray(root: string, actions: { open: () => void; a
     tray.setToolTip('WhatsApp Companion');
     tray.on('click', () => {
       const reveal = performance.now() < dragRevealUntil;
-      dragRevealUntil = 0; // Exactly one activation consumes an armed reveal.
       (reveal ? actions.open : actions.activate)();
     });
     const refresh = () => tray.setContextMenu(Menu.buildFromTemplate([
@@ -40,7 +39,7 @@ export function createCompanionTray(root: string, actions: { open: () => void; a
       { label: 'Start at login', type: 'checkbox', checked: actions.startAtLogin(), click: actions.toggleStartAtLogin },
       { type: 'separator' }, { label: 'Quit', click: actions.quit },
       // Private DBusMenu handshake for Plasma's token-bearing Activate path.
-      // Hidden in every native menu. A genuine click during this short window
+      // Hidden in every native menu. Every activation during this short window
       // shows instead of toggling. SystemTray.activate obtains its token async;
       // an exceptional compositor delay beyond 3 s could outlive this arm.
       { id: 'companion-prepare-drag-reveal', label: 'Prepare drag reveal', visible: false,

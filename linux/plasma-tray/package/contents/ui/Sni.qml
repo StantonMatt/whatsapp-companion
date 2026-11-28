@@ -47,22 +47,27 @@ Item {
         const current = ++generation;
         call("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", "org.freedesktop.DBus.Properties",
              "Get", "ss", ["org.kde.StatusNotifierWatcher", "RegisteredStatusNotifierItems"], values => {
+            if (current !== generation) return;
             const sources = values[0] || [];
-            if (!sources.includes(source)) { source = ""; properties = ({}); menu = []; }
+            if (!sources.includes(source)) { source = ""; properties = ({}); menu = []; menuPath = ""; }
             for (const candidate of sources) {
                 const slash = candidate.indexOf("/");
                 const bus = slash < 0 ? candidate : candidate.slice(0, slash);
                 const objectPath = slash < 0 ? "/StatusNotifierItem" : candidate.slice(slash);
-                call(bus, objectPath, "org.freedesktop.DBus.Properties", "GetAll", "s",
-                     ["org.kde.StatusNotifierItem"], result => {
+                call(bus, objectPath, "org.freedesktop.DBus.Properties", "Get", "ss",
+                     ["org.kde.StatusNotifierItem", "Id"], result => {
                     if (current !== generation) return;
-                    const item = result[0];
                     // Electron 44 uses an app-specific Id even when Title is empty.
-                    // Accept only this app, never another Electron tray item.
-                    if (!/^WhatsApp Companion_status_icon_[0-9]+$/.test(item.Id || "")) return;
-                    source = candidate; properties = item;
-                    menuPath = item.Menu || "";
-                    refreshMenu();
+                    // Read other apps' identity only, never their tooltip content.
+                    if (!/^WhatsApp Companion_status_icon_[0-9]+$/.test(result[0] || "")) return;
+                    call(bus, objectPath, "org.freedesktop.DBus.Properties", "GetAll", "s",
+                         ["org.kde.StatusNotifierItem"], values => {
+                        if (current !== generation) return;
+                        const item = values[0];
+                        source = candidate; properties = item;
+                        menuPath = item.Menu || "";
+                        refreshMenu();
+                    });
                 });
             }
         });
@@ -125,8 +130,15 @@ Item {
     }
 
     Component.onCompleted: discover()
-    // Also recovers after the app or watcher restarts. No command spawning.
-    Timer { interval: 2000; running: true; repeat: true; onTriggered: root.discover() }
+    DBus.SignalWatcher {
+        service: "org.kde.StatusNotifierWatcher"
+        path: "/StatusNotifierWatcher"
+        iface: "org.kde.StatusNotifierWatcher"
+        function dbusStatusNotifierItemRegistered(): void { root.discover(); }
+        function dbusStatusNotifierItemUnregistered(): void { root.discover(); }
+    }
+    // Backup for missed signals or watcher restarts. No command spawning.
+    Timer { interval: 30000; running: true; repeat: true; onTriggered: root.discover() }
     DBus.SignalWatcher {
         service: root.service
         path: root.menuPath

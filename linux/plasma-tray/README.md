@@ -11,13 +11,15 @@ entry sends at most one show request. Normal clicks keep the existing toggle.
 `org.kde.plasma.workspace.dbus` discovers the app's SNI through
 `org.kde.StatusNotifierWatcher`. Electron 44.4.5 identifies this app as
 `WhatsApp Companion_status_icon_1`; its SNI Title can be empty. The widget
-matches the app-specific Id, reads its tooltip, and imports its DBusMenu.
+reads only each candidate's Id, then reads the matching app's properties and
+imports its DBusMenu. Watcher registration/removal signals trigger discovery;
+a 30-second backup poll recovers from missed signals or watcher restarts.
 Hover first sends `com.canonical.dbusmenu.Event` for the hidden **Prepare drag
-reveal** item. Its callback arms the next tray activation for show-only behavior
+reveal** item. Its callback arms tray activations for show-only behavior
 for three seconds. On acknowledgement, the widget calls its containing
 system tray's `activate` method, which acquires and forwards the same Wayland
-activation token as an ordinary SNI click. The app consumes the arm exactly
-once and calls its existing `showWindow` callback instead of toggling.
+activation token as an ordinary SNI click. Every activation within the armed
+window calls the existing `showWindow` callback instead of toggling.
 Ordinary unarmed clicks and the notification path keep their behavior.
 
 If the arm is absent, fails, or is not acknowledged within 120 ms, the widget
@@ -26,7 +28,7 @@ always show-only. A late arm acknowledgement is ignored; fallback never
 issues Activate. Menu IDs are discovered, not hard-coded. No second Electron
 process or shell command is launched. The hidden item is exported with
 `visible=false`, so it does not appear in Plasma or other DE menus. A genuine
-click during an unconsumed arm shows instead of toggling; it expires after
+click during an armed window shows instead of toggling; the arm expires after
 three seconds. Plasma obtains tokens asynchronously: an exceptional token
 delay beyond that expiry could arrive as an unarmed activation. Normal token
 delivery is expected to be milliseconds; this residual needs live validation.
@@ -117,12 +119,13 @@ env -u ELECTRON_RUN_AS_NODE QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software 
   linux/plasma-tray/tests/service.py --electron
 ```
 
-The test covers discovery with an empty Title, tooltip and DBusMenu decoding,
+The test covers Id-only discovery for unrelated items, watcher-driven removal
+and rediscovery, discovery with an empty Title, tooltip and DBusMenu decoding,
 show-only invocation twice, normal Activate, the armed handshake, arm failure,
 missing arm and timeout fallback, ignoring a late acknowledgement, real QIcon
 pixmap updates, hover timing, cancel on leave, one show per entry, text
 exclusion and rejection of the drop. The app's `tests/tray.test.ts` checks the
-Open action, hidden arm, one-shot consumption and three-second expiry.
+Open action, hidden arm, overlapping activations and three-second expiry.
 `qmllint` has a local suppression for the runtime Applet's contextual-action
 list, matching the syntax used by KDE's shipped applets.
 
