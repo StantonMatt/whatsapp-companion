@@ -211,6 +211,15 @@ const directModules={
    return window.fixtureDirectSendShape?{}:[Promise.resolve(model),Promise.resolve(true)];
  }}
 };
+window.fixtureScheduledSent=[];
+const scheduledModel=(destination,text,type='chat')=>({id:new FixtureMsgKey({to:destination.id,id:'scheduled'+(++sequence)}),to:destination.id,body:text,type,ack:window.fixtureScheduledAck??1});
+directModules.WAWebCmd={Cmd:{async openChatBottom({chat}){window.fixtureDirectSetPeer(chat.id.toString());}}};
+directModules.WAWebSendTextMsgChatAction={sendTextMsgToChat(destination,text,options={}){const model=scheduledModel(destination,text);options.onMsgKeyCreated?.(model.id);window.fixtureScheduledSent.push({peer:destination.id.toString(),text,type:'chat'});add(text,true);return [Promise.resolve(model),Promise.resolve(true)];}};
+directModules.WAWebMediaOpaqueData={createFromData:async file=>file};
+directModules.WAWebPrepRawMedia={prepRawMedia(file,options){return {waitForPrep:async()=>{},sendToChat({chat:destination,options:{caption,onMsgKeyCreated}}){const type=options.asDocument?'document':file.type.split('/')[0],model=scheduledModel(destination,caption,type);onMsgKeyCreated?.(model.id);window.fixtureScheduledSent.push({peer:destination.id.toString(),text:caption,type,name:file.name,size:file.size});add(caption||file.name,true);return Promise.resolve(model);}};}};
+directModules.WAWebABProps={getABPropConfigValue:()=>false};
+directModules.WAWebSendScheduledMsgAction={sendScheduledTextMsgToChat:({chat,scheduledTimestampS,text})=>{},sendScheduledMediaMsgToChat:({chat,medias,opts,scheduledTimestampS})=>{}};
+directModules.WAWebIsScheduledMessagesAvailableForChat={isScheduledMessagesAvailableForChat:()=>false,isScheduledMediaAvailableForChat:()=>false};
 window.require=name=>{if(window.fixtureDirectModulesMissing)throw new Error('fixture modules missing');if(window.fixtureDirectShapeMismatch)return {};if(!(name in directModules))throw new Error('fixture unknown module');return directModules[name];};
 
 // Startup fixture variants never connect to WhatsApp. Detach the shell entirely

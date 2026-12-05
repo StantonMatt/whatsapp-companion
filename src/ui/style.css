@@ -330,3 +330,26 @@ input[aria-invalid=true] { border-color: var(--danger); }
 
 .empty button { font-size: 13px; min-height: 36px; padding: 8px 16px; color: var(--green); }
 input::placeholder { color: var(--muted); opacity: .8; }
+
+/* Scheduled messages use WhatsApp's outgoing bubble and compact popover. */
+.schedule-editor,.schedule-notice{padding:20px;background:var(--bg);border-radius:12px;overflow:auto;height:100%}
+.schedule-editor h1{margin-bottom:12px}.schedule-editor textarea{min-height:78px;max-height:110px;margin:0;resize:none;border:0;background:var(--surface)}
+.schedule-attach{padding:4px 10px;background:none;color:var(--muted);min-height:32px;font-size:24px}
+.schedule-chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 18px}.schedule-chips button{min-height:30px;padding:4px 11px;font-size:12px;border:1px solid var(--line);background:transparent}
+.schedule-fields{display:flex;gap:12px}.schedule-fields label{flex:1;min-width:0;margin:0}.schedule-fields input{padding:8px;margin-top:6px}
+.schedule-readback{font-size:12px;color:var(--muted);min-height:36px;margin:12px 0}.invalid{color:var(--danger)}
+.schedule-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}.schedule-actions .primary{background:var(--green);color:#062a1a}.schedule-actions button{padding:8px 16px}
+.schedule-file{display:flex;align-items:center;gap:10px;padding:10px;border:1px solid var(--line);border-radius:8px;margin-bottom:10px}.schedule-file>span:nth-child(2){min-width:0;flex:1;overflow-wrap:anywhere}.schedule-file small{display:block;color:var(--muted);font-size:11px}.schedule-file button{padding:0;width:28px;min-height:28px}
+.schedule-notice p{font-size:13px;color:var(--muted)}.schedule-list{padding:8px 18px 40px;min-height:calc(100% - 72px);background:var(--chat-bg)}.schedule-list.global{background:var(--bg)}
+.schedule-section{display:flex;align-items:center;justify-content:space-between;color:var(--muted)}.schedule-section h2{font-size:13px;font-weight:500}.schedule-section button{background:transparent;padding:0;color:var(--green)}
+.schedule-day{text-align:center;font-size:11px;color:var(--muted);margin:20px 0 12px}.schedule-bubble{margin:8px 0 8px 20px;padding:10px 12px;border-radius:9px 0 9px 9px;background:var(--selected);overflow-wrap:anywhere}.schedule-bubble>b{display:block;font-size:13px;margin-bottom:6px}.global .schedule-bubble{margin-left:0;background:var(--surface);border-radius:10px}.schedule-bubble.needs-attention{border-inline-start:3px solid var(--danger)}
+.schedule-content{display:block;text-align:left;width:100%;padding:0;min-height:0;background:none;white-space:pre-wrap;font-size:14px;border-radius:0}.schedule-content:disabled{opacity:1}.schedule-file-name{display:block;border-bottom:1px solid var(--line);padding:2px 0 8px;margin-bottom:6px;font-size:12px;color:var(--muted)}
+.schedule-meta{display:flex;align-items:center;justify-content:flex-end;gap:8px;font-size:11px;color:var(--muted);margin-top:4px}.needs-attention .schedule-meta{color:var(--danger)}.schedule-meta button{min-height:22px;padding:0 4px;background:none}.schedule-row-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.schedule-row-actions button{font-size:12px;min-height:30px;padding:4px 10px;background:var(--hover);color:var(--green)}
+.schedule-toast{position:fixed;bottom:10px;left:10px;right:10px;display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--surface);padding:10px 16px;border-radius:12px;box-shadow:0 4px 20px #0003;font-size:13px;z-index:100}.schedule-toast button{color:var(--green);background:none;padding:6px 10px;white-space:nowrap}
+.schedule-shield{position:fixed;inset:0;z-index:200;background:#111b21bd;backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;gap:14px;color:white;font-size:16px;pointer-events:all}.schedule-spinner{width:22px;height:22px;border:2px solid #ffffff30;border-top-color:var(--green);border-radius:50%;animation:schedule-spin 1s linear infinite}@keyframes schedule-spin{to{transform:rotate(360deg)}}
+.schedule-editor-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}.schedule-editor-heading h1{margin:0}.schedule-editor-heading button{background:none;min-height:24px;padding:0;font-size:20px}.schedule-editor.saved{border-radius:0}.schedule-chips button{flex:1 1 45%}
+.schedule-thumbnail{display:block;width:56px;height:44px;object-fit:cover;border-radius:5px}
+.schedule-editor input[hidden]{display:none}
+.schedule-bubble.sent .schedule-meta{color:#53bdeb}
+.panel:has(.schedule-editor),.panel:has(.schedule-notice){padding-bottom:0;scrollbar-gutter:auto;overflow:hidden}.schedule-editor>.schedule-actions{position:sticky;bottom:0;background:var(--bg);padding-top:8px}
+.shield[role=status]>div{display:flex;align-items:center;justify-content:center;gap:14px}

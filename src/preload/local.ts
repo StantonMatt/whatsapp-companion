@@ -3,6 +3,7 @@ import { panelSchema } from '../shared/model';
 import { StatusCache } from '../core/status';
 import type { DesktopAPI, StatusUpdate } from '../shared/model';
 const api: DesktopAPI = {
+  scheduleFile: async (file, nonce) => { if (file.size > 100 * 1024 * 1024) return { ok: false, error: 'Choose one file up to 100 MB.' }; return ipcRenderer.invoke('companion:schedule-file', { bytes: new Uint8Array(await file.arrayBuffer()), name: file.name, mime: file.type || 'application/octet-stream', nonce }); },
   subscribePanelNavigation: fn => {
     const listener = (_event: Electron.IpcRendererEvent, raw: unknown) => {
       const panel = panelSchema.safeParse(raw);

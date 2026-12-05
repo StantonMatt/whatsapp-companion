@@ -13,6 +13,7 @@ How to install and use WhatsApp Companion. What the app stores and sends is cove
 - [Stickers](#stickers)
 - [Per-chat settings](#per-chat-settings)
 - [Writing style](#writing-style)
+- [Scheduled messages](#scheduled-messages)
 - [Automatic replies](#automatic-replies)
 - [Messaging, media and notifications](#messaging-media-and-notifications)
 - [Tray and start at login](#tray-and-start-at-login)
@@ -67,7 +68,7 @@ Right-click the message field or a Companion input for Cut, Copy, Paste and Sele
 - With AI features off, no AI controls appear and the app refuses AI work, including suggestions, style learning, sticker tagging, automatic replies, model lists and connection tests.
 - Turning it off cancels work in flight without deleting keys, models, preferences, learned styles or chat rules. Turning it on restores those settings; enabled automatic replies remain paused until **Resume**.
 - Existing profiles that lack the setting start with it on only if a provider key was already saved; that decision is persisted once.
-- Sticker search, manual terms and groups, direct sending and **Reload WhatsApp** remain available with AI off.
+- Sticker search, manual terms and groups, direct sending, scheduled messages and **Reload WhatsApp** remain available with AI off.
 
 ## Providers, models and reasoning
 
@@ -299,3 +300,17 @@ If the app reports that it could not start, see [Recovery](data-and-privacy.md#r
 - Automatic sending requires a real WhatsApp peer ID and remains unavailable on the current opaque-ID layout.
 - Actual input methods (IMEs) and broader layouts/languages still need live validation.
 - WhatsApp changes may require selector updates.
+
+## Scheduled messages
+
+Scheduled messages are off by default and independent of AI. In an open chat, write a plain text message, right-click **Send** (or hold it for half a second), and choose **Schedule message**. Turn on the feature after reading the one-time notice. For a file without text, open the chat's Scheduled list and use **+**. Add one photo, video or document in the popover, paste it or drop it there; the text becomes its caption. Files are limited to 100 MB and copied into Companion's data folder, so the original may be moved afterward.
+
+Choose a quick time or enter a date and time, from 10 minutes to 14 days ahead. Times are stored as absolute instants; display follows the computer's current time zone. Saving clears the original composer only after the job is saved. **Undo** is available for five seconds. Cancel preserves the text; the chosen file and time stay in memory for that chat until Companion quits. Editing an existing job pauses it until the editor closes; an overdue edit requires a new time.
+
+The pill above the composer opens this chat's list. **Scheduled** in the left rail opens all chats, with **Needs attention**, **Upcoming**, and seven days of **Sent** history. Edit, Send now and Delete are available from message actions. Deleting asks inline. Turning off **Scheduled messages** in Settings pauses the queue and keeps its contents.
+
+Companion sends locally: this computer must be on, awake, connected to WhatsApp, and running Companion (the tray is sufficient). A focused, recently active window shows a ten-second countdown; **Not now** postpones five minutes. A temporary input shield covers sending, and Companion returns to the exact chat previously open. It never changes a non-empty draft in the destination chat. Drafts and disconnection can wait up to ten minutes. Sends at most ten minutes late are automatic; later jobs become **Missed**, requiring Send now, Reschedule or Delete. Due jobs paused by the feature switch also become Missed after that grace period.
+
+A confirmed send requires WhatsApp's acknowledgement of the same message key and recipient. Interrupted or uncertain attempts become **Not confirmed** and are never retried automatically; check the chat before choosing **Send again**. Missing files and unavailable chats appear as **Not sent** with recovery actions. Module changes, account warnings, logout or send errors pause the feature. One send runs at a time, with at least 30 seconds between attempts, no more than ten attempts per rolling hour or thirty per rolling day, and thirty pending jobs per chat (200 jobs overall).
+
+This route does not use WhatsApp's native server-side scheduled messages, even if the account has them enabled. Voice notes, stickers, polls, contacts, locations, view-once media, multiple files, quoted replies and structured mentions are not scheduled.

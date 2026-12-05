@@ -1,0 +1,113 @@
+import React, { useEffect, useRef, useState } from 'react';
+import type { Status } from '../shared/model';
+import { SCHEDULE_FILE_MAX, SCHEDULE_MAX, SCHEDULE_MIN, scheduleTimeError, type ScheduledJob } from '../shared/scheduled-message';
+import type { Act } from './index';
+import { InputShield } from './shield';
+import { BackIcon } from './icons';
+const format = (due: number) => new Date(due).toLocaleString(undefined, { weekday: 'long', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const dateValue = (date: Date) => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
+const timeValue = (date: Date) => `${String(date.getHours()).padStart(2,'0')}:${String(date.getMinutes()).padStart(2,'0')}`;
+const attention = (j: ScheduledJob) => ['missed','failed','unknown'].includes(j.state);
+export function ScheduleNotice({ accept, cancel, status, act }: { accept(): void; cancel(): void; status: Status; act: Act }) {
+  return <div className="schedule-notice" role="dialog" aria-label="Scheduled messages"><h1>Scheduled messages</h1><p>Companion sends them from this computer, so it must be on with Companion running (it can stay in the tray).</p><p>This is unofficial automation of WhatsApp Web. WhatsApp updates can break it, and WhatsApp may restrict unofficial clients.</p>{!status.schedule?.startAtLogin&&<label className="toggle"><span>Start at login</span><input type="checkbox" aria-label="Start at login" checked={status.schedule?.startAtLogin??false} onChange={event=>void act({type:'scheduleLogin',enabled:event.target.checked})}/></label>}<div className="schedule-actions"><button onClick={cancel}>Cancel</button><button className="primary" onClick={accept}>Turn on</button></div></div>;
+}
+export function ScheduledSetting({ status, act }: { status: Status; act: Act }) {
+  const [confirm, setConfirm] = useState<'on' | 'off'>();
+  const pending = status.state.scheduled.filter(j => j.state !== 'sent').length;
+  return <><label className="toggle"><span>Scheduled messages</span><input type="checkbox" aria-label="Scheduled messages" checked={status.state.global.scheduledSend} onChange={e => {
+    if (e.target.checked && !status.state.global.scheduledNoticeSeen) setConfirm('on');
+    else if (!e.target.checked && pending) setConfirm('off');
+    else void act({ type: 'scheduleEnable', enabled: e.target.checked });
+  }}/></label>{status.state.global.scheduledDisabledReason && <p className="hint">Paused: {status.state.global.scheduledDisabledReason}</p>}
+  {confirm === 'on' && <ScheduleNotice status={status} act={act} cancel={() => setConfirm(undefined)} accept={() => { void act({ type: 'scheduleEnable', enabled: true }); setConfirm(undefined); }}/>}
+  {confirm === 'off' && <div role="alert"><p>Turn off? {pending} scheduled messages won’t be sent until you turn it back on.</p><div className="schedule-actions"><button onClick={() => setConfirm(undefined)}>Keep on</button><button onClick={() => { void act({ type: 'scheduleEnable', enabled: false }); setConfirm(undefined); }}>Turn off</button></div></div>}</>;
+}
+export function ScheduleEditor({ status, act }: { status: Status; act: Act }) {
+  const e = status.schedule!.editor!;
+  const [text, setText] = useState(e.text), [date, setDate] = useState(dateValue(new Date(e.due ?? Date.now()+3600_000))), [time, setTime] = useState(timeValue(new Date(e.due ?? Date.now()+3600_000)));
+  const [now, setNow] = useState(Date.now()), [error, setError] = useState(''), [busy, setBusy] = useState(false), [discard, setDiscard] = useState(false);
+  const timeInput = useRef<HTMLInputElement>(null), fileInput = useRef<HTMLInputElement>(null);
+  const due = new Date(`${date}T${time}`).getTime(), initial = useRef({ text: e.text, date, time, file: e.file?.id });
+  const changed = text !== initial.current.text || e.file?.id !== initial.current.file || date !== initial.current.date || time !== initial.current.time;
+  const update = (nextText = text, nextDate = date, nextTime = time) => {
+    setText(nextText); setDate(nextDate); setTime(nextTime);
+    const nextDue = new Date(`${nextDate}T${nextTime}`).getTime();
+    void act({ type:'scheduleUpdate', nonce:e.nonce, text:nextText, due:Number.isFinite(nextDue) ? nextDue : undefined });
+  };
+  const close = () => { if (e.jobId && changed) setDiscard(true); else void act({ type: 'scheduleClose', text, due: Number.isFinite(due) ? due : undefined }); };
+  useEffect(() => { timeInput.current?.focus(); const timer = setInterval(()=>setNow(Date.now()),1000); return ()=>clearInterval(timer); }, []);
+  useEffect(() => {
+    const handle = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); close(); } };
+    document.addEventListener('keydown', handle, true); return ()=>document.removeEventListener('keydown',handle,true);
+  });
+  const attach = async (files: FileList | File[]) => {
+    if (files.length !== 1 || files[0].size > SCHEDULE_FILE_MAX || files[0].size < 1) { setError('Choose one file up to 100 MB.'); return; }
+    setBusy(true); setError('');
+    try { const result = await window.companion.scheduleFile(files[0], e.nonce); if (!result.ok) setError(result.error ?? 'Couldn’t copy this file.'); } catch { setError('Couldn’t copy this file.'); } finally { setBusy(false); }
+  };
+  const choose = (target: Date) => update(text, dateValue(target), timeValue(target));
+  const tonight = new Date(now); tonight.setHours(20,0,0,0);
+  const tomorrow = new Date(now); tomorrow.setDate(tomorrow.getDate()+1); tomorrow.setHours(9,0,0,0);
+  const monday = new Date(now); monday.setDate(monday.getDate()+((8-monday.getDay())%7 || 7)); monday.setHours(9,0,0,0);
+  const choices: [string,Date][] = [['In 1 hour',new Date(now+3600_000)], ...(tonight.getTime()-now >= SCHEDULE_MIN ? [['Tonight 20:00',tonight] as [string,Date]] : []), ['Tomorrow 09:00',tomorrow], ...(tomorrow.getDay() !== 1 ? [['Mon 09:00',monday] as [string,Date]] : [])];
+  const validation = scheduleTimeError(due,now), zone = new Intl.DateTimeFormat(undefined,{timeZoneName:'shortOffset'}).formatToParts(new Date(due || now)).find(p=>p.type==='timeZoneName')?.value;
+  if (!status.state.global.scheduledSend && status.state.global.scheduledNoticeSeen) return <div className="schedule-notice" role="dialog" aria-label="Scheduled messages"><h1>Scheduled messages</h1><p>Scheduled messages are paused.</p><div className="schedule-actions"><button onClick={()=>void act({type:'scheduleClose',text,due:Number.isFinite(due) ? due : undefined})}>Cancel</button><button className="primary" onClick={()=>void act({type:'scheduleEnable',enabled:true})}>Turn on</button></div></div>;
+  if (!status.state.global.scheduledSend) return <ScheduleNotice status={status} act={act} cancel={()=>void act({type:'scheduleClose',text,due:Number.isFinite(due) ? due : undefined})} accept={()=>void act({type:'scheduleEnable',enabled:true})}/>;
+  return <section className={`schedule-editor ${e.jobId ? 'saved' : ''}`} role="dialog" aria-label={e.jobId ? 'Edit scheduled message' : 'Schedule message'} onDragOver={event=>event.preventDefault()} onDrop={event=>{event.preventDefault();void attach(event.dataTransfer.files);}} onPaste={event=>{if(event.clipboardData.files.length){event.preventDefault();void attach(event.clipboardData.files);}}}>
+    <div className="schedule-editor-heading">{e.jobId && <button aria-label="Back" onClick={close}><BackIcon/></button>}<h1>{e.jobId ? 'Edit scheduled message' : 'Schedule message'}</h1>{!e.jobId && <button aria-label="Close" onClick={close}>×</button>}</div>{e.jobId && <p className="hint">{e.destination.title}</p>}
+    {e.file && <div className="schedule-file"><span aria-hidden="true">{e.file.kind==='image'?<img className="schedule-thumbnail" src={`companion-scheduled://preview/${e.file.id}`} alt=""/>:e.file.kind==='video'?'▷':'▧'}</span><span>{e.file.name}<small>{(e.file.size/1024/1024).toFixed(1)} MB · {e.file.kind}</small></span><button aria-label="Remove file" disabled={busy} onClick={()=>void act({type:'scheduleFile',remove:true})}>×</button></div>}
+    <textarea aria-label={e.file ? 'Add a caption' : 'Message'} placeholder={e.file ? 'Add a caption' : 'Message'} value={text} maxLength={8000} onChange={event=>update(event.target.value)}/>
+    <button className="schedule-attach" aria-label="Attach photo, video or document" disabled={busy} onClick={async()=>{setBusy(true);await act({type:'scheduleFile'},result=>setError(result.error??''));setBusy(false);}}>⌁</button>
+    <input ref={fileInput} type="file" hidden onChange={event=>{if(event.target.files) void attach(event.target.files);}}/>
+    {busy && <p role="status">Copying…</p>}
+    <div className="schedule-chips">{choices.map(([label,target])=><button key={label} aria-pressed={date===dateValue(target)&&time===timeValue(target)} onClick={()=>choose(target)}>{label}</button>)}</div>
+    <div className="schedule-fields"><label>Date<input type="date" value={date} min={dateValue(new Date(now))} max={dateValue(new Date(now+SCHEDULE_MAX))} onChange={event=>update(text,event.target.value)}/></label><label>Time<input ref={timeInput} type="time" value={time} onChange={event=>update(text,date,event.target.value)}/></label></div>
+    <p className={`schedule-readback ${validation ? 'invalid' : ''}`} role={validation ? 'alert' : undefined}>{validation || `${format(due)} · in ${due-now<3600_000?`${Math.ceil((due-now)/60_000)} min`:`${Math.round((due-now)/3600_000)} h`} · ${zone}`}</p>
+    {error && <p role="alert" className="invalid">{error}</p>}
+    {discard ? <div role="alert"><p>Discard changes?</p><div className="schedule-actions"><button onClick={()=>setDiscard(false)}>Keep editing</button><button onClick={()=>void act({type:'scheduleClose'})}>Discard</button></div></div> : <div className="schedule-actions"><button disabled={busy} onClick={close}>Cancel</button><button className="primary" disabled={busy || Boolean(validation) || !text.trim()&&!e.file} onClick={async()=>{setBusy(true);await act({type:'scheduleSave',nonce:e.nonce,text,due},result=>setError(result.error??''));setBusy(false);}}>{e.jobId ? 'Save' : 'Schedule'}</button></div>}{e.jobId&&<button className="reset-link" disabled={busy || !text.trim()&&!e.file} onClick={async()=>{setBusy(true);try { await act({type:'scheduleSave',nonce:e.nonce,text,due:Number.isFinite(due)?due:e.due!,sendNow:true},result=>setError(result.error??'')); } finally {setBusy(false);}}}>Send now</button>}
+  </section>;
+}
+function jobLabel(job: ScheduledJob, enabled: boolean) {
+  if (job.state === 'attempting') return 'Sending…';
+  if (job.state === 'sent') { const late = Math.floor(((job.sentAt ?? job.due)-job.due)/60_000); return late > 0 ? `Sent ${late} min late` : 'Sent'; }
+  if (job.state === 'unknown') return 'Not confirmed · check the chat first';
+  if (job.state === 'missed') return 'Missed · Companion wasn’t running';
+  if (job.state === 'failed') return `Not sent · ${job.reason}`;
+  if (!enabled) return 'Paused';
+  if (job.state === 'waiting-draft') return 'Waiting: there’s a draft in this chat';
+  if (job.state === 'waiting-whatsapp') return 'Waiting for WhatsApp';
+  return new Date(job.due).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'});
+}
+export function ScheduledList({ status, act }: { status: Status; act: Act }) {
+  const [deleting,setDeleting] = useState<string>(), [menu,setMenu] = useState<string>();
+  const global = status.panel === 'scheduled';
+  const jobs = status.state.scheduled.filter(j => global || j.destination.wid === status.schedule?.chatWid).sort((a,b)=>a.due-b.due);
+  const sections: [string,ScheduledJob[]][] = [['Needs attention',jobs.filter(attention)],['Upcoming',jobs.filter(j=>!attention(j)&&j.state!=='sent')],['Sent',jobs.filter(j=>j.state==='sent'&&(j.sentAt??0)>Date.now()-7*86400_000)]];
+  return <><div className="panel-title"><button aria-label="Close panel" onClick={()=>void act({type:'panel',panel:null})}><BackIcon/></button><h1>{global?'Scheduled':'Scheduled messages'}</h1>{(!global||Boolean(status.chat.name))&&<button className="close" aria-label="Schedule message" onClick={()=>void act({type:'scheduleOpen'})}>+</button>}</div><div className={`schedule-list ${global?'global':''}`}>
+    {!status.state.global.scheduledSend&&<p className="hint">Scheduled messages are paused.</p>}
+    {!status.schedule?.connected&&<p className="hint">WhatsApp isn’t connected. Messages that are due will wait up to 10 minutes, then show as not sent.</p>}
+    {!jobs.length&&<div className="empty"><p>No scheduled messages</p><p>{global?'Right-click Send in a chat to schedule a message.':'Right-click Send to schedule a message.'}</p>{!global&&<button className="reset-link" onClick={()=>void act({type:'scheduleOpen'})}>Schedule message</button>}</div>}
+    {sections.map(([section,items])=>items.length>0&&<section key={section}><div className="schedule-section"><h2>{section}</h2>{section==='Sent'&&global&&<button onClick={()=>void act({type:'scheduleClear'})}>Clear</button>}</div>{items.map((job,index)=>{
+      const day = new Date(job.due).toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'}), prev = items[index-1];
+      const op = (operation:'send'|'discard'|'open'|'copy'|'text-only') => void act({type:'scheduleJob',id:job.id,operation});
+      return <React.Fragment key={job.id}>{(!prev||new Date(prev.due).toDateString()!==new Date(job.due).toDateString())&&<p className="schedule-day">{day}</p>}<article className={`schedule-bubble ${job.state} ${attention(job)?'needs-attention':''}`}>
+        {global&&<b>{job.destination.title}</b>}
+        <button className="schedule-content" disabled={['attempting','sent'].includes(job.state)} onClick={()=>void act({type:'scheduleOpen',id:job.id})}>{job.file&&<span className="schedule-file-name">▧ {job.file.name}</span>}<span>{job.text}</span></button>
+        <div className="schedule-meta" role="status"><span>{job.state==='sent'?'✓✓':job.state==='unknown'?'?':'◷'} {jobLabel(job,status.state.global.scheduledSend)}</span><button aria-label="Message actions" disabled={job.state==='attempting'} onClick={()=>setMenu(menu===job.id?undefined:job.id)}>⌄</button></div>
+        {attention(job)&&<div className="schedule-row-actions"><button onClick={()=>op('send')}>{job.state==='unknown'?'Send again':job.state==='failed'?'Try again':'Send now'}</button>{job.state==='missed'&&<button onClick={()=>void act({type:'scheduleOpen',id:job.id})}>Reschedule</button>}{job.reason==='The attached file is missing'&&<><button onClick={()=>void act({type:'scheduleOpen',id:job.id})}>Choose file</button>{job.text.trim()&&<button onClick={()=>op('text-only')}>Send text only</button>}</>}{job.reason==='Couldn’t find this chat'&&<button onClick={()=>op('copy')}>Copy text</button>}</div>}
+        {menu===job.id&&<div className="schedule-row-actions">{!['attempting','sent'].includes(job.state)&&<><button onClick={()=>op('send')}>Send now</button><button onClick={()=>void act({type:'scheduleOpen',id:job.id})}>Edit</button></>}{global&&<button onClick={()=>op('open')}>Open chat</button>}<button className="danger" onClick={()=>setDeleting(job.id)}>Delete</button></div>}
+        {deleting===job.id&&<div role="alert"><p>Delete this scheduled message?</p><div className="schedule-actions"><button onClick={()=>setDeleting(undefined)}>Keep</button><button className="danger" onClick={()=>op('discard')}>Delete</button></div></div>}
+      </article></React.Fragment>;
+    })}</section>)}
+  </div></>;
+}
+export function ScheduleOverlay({ status, act }: { status?: Status; act: Act }) {
+  const [now,setNow] = useState(Date.now());
+  const runtime = status?.schedule;
+  useEffect(()=>{if(!runtime?.countdown&&!runtime?.notice)return; const timer=setInterval(()=>setNow(Date.now()),200);return()=>clearInterval(timer);},[runtime?.countdown,runtime?.notice]);
+  if(runtime?.sending?.image)return <InputShield leaving={false} label={`Sending scheduled message to ${runtime.sending.title}`} shield={{nonce:'scheduled',image:runtime.sending.image,bounds:{x:0,y:0,width:innerWidth,height:innerHeight},panel:{x:0,y:0,width:innerWidth,height:innerHeight}}}/>;
+  if(runtime?.sending)return <div className="schedule-shield" role="status"><span className="schedule-spinner"/>Sending scheduled message to {runtime.sending.title}</div>;
+  if(runtime?.countdown)return <div className="schedule-toast" role="alert"><span>◷ Sending a scheduled message to {runtime.countdown.title} in {Math.max(0,Math.ceil((runtime.countdown.until-now)/1000))} s</span><button onClick={()=>void act({type:'scheduleNotNow'})}>Not now</button></div>;
+  if(runtime?.notice&&now<runtime.notice.until)return <div className="schedule-toast" role="status"><span>{runtime.notice.text}</span><button onClick={()=>void act({type:'scheduleJob',id:runtime.notice!.id,operation:'undo'})}>Undo</button></div>;
+  return null;
+}

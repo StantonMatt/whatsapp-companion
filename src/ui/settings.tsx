@@ -1,3 +1,4 @@
+import { ScheduledSetting } from './scheduled';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { apiKeyError, defaultAuto, type Status, type Scope, type Preferences, type Provider, type ModelsResult, type AutoPatch, type AutoPermission, type DirectStickerDisabledReason } from '../shared/model';
 import { resolveSettings } from '../core/settings';
@@ -33,6 +34,7 @@ export function Settings({ status, act, close, initialTab = null }: { status: St
         <p className="scope-line"><strong title={chat ? status.chat.name : undefined}>{chat ? status.chat.name : 'All conversations'}</strong>{chat && <span>{Object.keys(status.state.chats[scope] ?? {}).length ? 'Custom settings' : 'Uses global settings'}</span>}</p>
         <nav className="settings-list" aria-label="Settings sections">{sections.map(label => <button key={label} aria-label={label} onClick={() => setTab(label)}><span>{label}<small className={label === 'Providers' && !status.keys.openai && !status.keys.anthropic ? 'attention' : undefined}>{descriptions[label]}</small></span><ChevronIcon/></button>)}</nav>
         </>}
+        {!chat && <ScheduledSetting status={status} act={act}/>}
         {!chat && <DirectStickerSetting checked={status.state.global.directStickerSend} reason={status.state.global.directStickerDisabledReason} sequence={status.sequence} act={act}/>}
         {!chat && ai && <AutomaticStickerSetting status={status} act={act}/>}
         {!chat && <Toggle label="Ask before opening links" checked={status.state.links.confirm} onChange={confirm => void act({ type: 'links', confirm })}/>}

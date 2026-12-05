@@ -37,7 +37,7 @@ const cancellable = (send: StickerSend | null) => send?.state === 'finding' || s
 
 const CheckIcon = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" d="m5.5 12.5 4.2 4.2 8.8-9.2"/></svg>;
 
-type Exit = 'done' | 'panel' | 'settings' | 'chat' | 'providers';
+type Exit = 'done' | 'panel' | 'settings' | 'chat' | 'providers' | 'scheduled' | 'scheduled-chat' | 'schedule-compose';
 type Editor = { id: string; prompt?: { next: string | null; exit?: Exit } };
 type Draft = Editor & { text: string };
 type DeleteQuestion = { kind: 'bar'; ids: string[]; from?: string; auto?: string } | { kind: 'editor'; id: string };

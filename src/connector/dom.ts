@@ -810,6 +810,7 @@ export class DomConnector {
       const changed = this.aiFeatures !== (command.aiFeatures === true);
       this.aiFeatures = command.aiFeatures === true;
       this.navigation?.update(command.panel, command.pending, this.aiFeatures);
+      this.navigation?.scheduled(command.scheduledEnabled === true, command.scheduled ?? [], command.scheduledWid);
       if (changed) {
         if (!this.aiFeatures) { this.dispatch = undefined; this.clear(); this.hidePopup(); }
         this.layoutDirty = true; this.refresh(true);

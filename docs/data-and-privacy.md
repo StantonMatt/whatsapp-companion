@@ -5,6 +5,7 @@ What WhatsApp Companion keeps on your computer, what it sends to an AI provider 
 - [Where data lives](#where-data-lives)
 - [What your AI provider receives](#what-your-ai-provider-receives)
 - [Keys and security design](#keys-and-security-design)
+- [Scheduled message data](#scheduled-message-data)
 - [Local usage counts](#local-usage-counts)
 - [Diagnostics](#diagnostics)
 - [Sticker library migration](#sticker-library-migration)
@@ -27,7 +28,7 @@ Data normally lives in:
 - Files are atomically replaced with owner-only permissions (sticker folder 0700, files 0600). On Linux, writes flush both the file and its containing directory.
 - Sticker images are served only to the local controls session through `companion-sticker://<sha256>`; the WhatsApp session cannot resolve that scheme.
 - **Metadata/session files are not additionally encrypted by Companion**; use disk encryption.
-- Conversation text, sender labels, document filenames and quote context are transient and not stored by Companion; WhatsApp maintains its own browser storage.
+- Except for explicitly saved scheduled messages described below, conversation text, sender labels, document filenames and quote context are transient and not stored by Companion; WhatsApp maintains its own browser storage.
 - Only aggregate writing habits are saved for [writing style](user-guide.md#writing-style); raw examples are not persisted or sent to providers for learning.
 
 ## What your AI provider receives
@@ -127,3 +128,11 @@ Invalid state is preserved and startup stops instead of overwriting it. If the a
 - Renaming `companion.json` creates fresh defaults and loses metadata unless restored.
 - Do not delete the WhatsApp partition unless you intend to log out.
 - For isolated development, use a separate data directory; see [Development](development.md#run-from-source). Demo data is separate and cannot access the real provider key.
+
+## Scheduled message data
+
+When explicitly enabled, scheduled message text, captions, the exact recipient WID and title, due times, status, attempt identifiers and bounded attempt timestamps are saved in `companion.json`. Sent history remains for seven days. This is an explicit exception to the transient conversation text policy above. Scheduling never sends content to an AI provider.
+
+Attachments are copied privately (0700 folder, 0600 files) into `scheduled/<file-id>-<sha256>`. They are verified by SHA-256 and size before transfer, and again in WhatsApp's page before preparation. Main issues an expiring, one-use custom protocol ticket to stream one file to the WhatsApp session; it grants no general filesystem access. Electron permits only this scheme through the page’s connection CSP so WhatsApp can fetch its one authorized file; the handler still enforces its session, ticket, origin, hash and size boundaries. WhatsApp’s CSP itself is not rewritten. Attachment copies are deleted after a confirmed send or discard. Unconfirmed attempts keep their copy for human review. Original files are never deleted.
+
+Only the trusted local controls can create or edit durable jobs. Remote navigation events may open an editor but cannot create a send permission. Main executes a fixed bundled function with validated arguments; no page-callable scheduling API, Node bridge, provider key or desktop API is installed. Chat names are display labels: sending uses the verified stored WID and a fresh model/header match. An attempt is durably recorded before dispatch. On restart it becomes unknown instead of being retried. The native scheduling probe only reads server-assigned flags and module signatures; it never overrides a flag.
