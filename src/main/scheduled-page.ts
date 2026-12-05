@@ -116,23 +116,28 @@ export async function scheduledMain(readTitle: typeof readChatTitle, empty: type
       assert(); draft(); code = 'send-error'; invoked = true;
       pending = Send.sendTextMsgToChat(target, args.text, { onMsgKeyCreated });
     } else {
-      if (!args.url || !/^companion-scheduled:\/\/transfer\/[a-f0-9-]{36}$/.test(args.url)) fail('The attached file is missing');
+      const missing = args.file.kind === 'voice' ? 'The recording is missing' : 'The attached file is missing';
+      if (!args.url || !/^companion-scheduled:\/\/transfer\/[a-f0-9-]{36}$/.test(args.url)) fail(missing);
       let response: Response;
-      try { response = await wait(fetch(args.url!)); } catch { fail('The attached file is missing'); }
-      if (!response!.ok) fail('The attached file is missing');
+      try { response = await wait(fetch(args.url!)); } catch { fail(missing); }
+      if (!response!.ok) fail(missing);
       const bytes = await wait(response!.arrayBuffer());
-      if (bytes.byteLength !== args.file.size || bytes.byteLength > 100 * 1024 * 1024) fail('The attached file is missing');
+      if (bytes.byteLength !== args.file.size || bytes.byteLength > 100 * 1024 * 1024) fail(missing);
       const digest = new Uint8Array(await wait(crypto.subtle.digest('SHA-256', bytes)));
-      if ([...digest].map(b => b.toString(16).padStart(2,'0')).join('') !== args.file.hash) fail('The attached file is missing');
+      if ([...digest].map(b => b.toString(16).padStart(2,'0')).join('') !== args.file.hash) fail(missing);
       const file = new File([bytes], args.file.name, { type: args.file.mime });
+      code = args.file.kind === 'voice' ? 'Couldn’t prepare this recording' : 'Couldn’t prepare this file';
       const Prep = mod('WAWebPrepRawMedia'), Opaque = mod('WAWebMediaOpaqueData');
       if (typeof Prep?.prepRawMedia !== 'function' || typeof Opaque?.createFromData !== 'function') fail('whatsapp-changed');
       // Use WhatsApp's own prep/send pipeline, including document metadata,
       // thumbnails, encryption, upload and its message key construction.
       const opaque = await wait(Opaque.createFromData(file, file.type));
-      const media: any = await wait(Prep.prepRawMedia(opaque, { asDocument: args.file.kind === 'document', filename: args.file.name }));
+      const media: any = await wait(Prep.prepRawMedia(opaque, { asDocument: args.file.kind === 'document', isAudio: args.file.kind === 'audio', isPtt: args.file.kind === 'voice', filename: args.file.name, ...(args.file.kind === 'voice' ? { precomputedFields: { duration: Math.ceil(args.file.duration!), waveform: new Uint8Array(args.file.waveform!) } } : {}) }));
       if (typeof media?.waitForPrep !== 'function' || typeof media?.sendToChat !== 'function') fail('whatsapp-changed');
-      await wait(media.waitForPrep()); assert(); draft(); code = 'send-error'; invoked = true;
+      const prepared: any = await wait(media.waitForPrep());
+      if (args.file.kind === 'voice' && (prepared?.type !== 'ptt' || !prepared?.mimetype?.startsWith('audio/ogg'))) fail('whatsapp-changed');
+      if (args.file.kind === 'audio' && prepared?.type !== 'audio') fail('whatsapp-changed');
+      assert(); draft(); code = 'send-error'; invoked = true;
       pending = media.sendToChat({ chat: target, options: { caption: args.text, onMsgKeyCreated } });
     }
     const observeTuple = (value: any) => { if (Array.isArray(value)) value.forEach(p => { if (typeof p?.then === 'function') void Promise.resolve(p).catch(() => {}); }); return value; };

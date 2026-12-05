@@ -82,6 +82,7 @@ export const snapshotSchema = z.object({
   stickerPreparation: z.string().max(100).optional(),
   activity: z.number().int().nonnegative(),
   editRevision: z.number().int().nonnegative(),
+  recorderActive: z.boolean().optional(),
   draftIssue: z.enum(['too-long', 'unsupported']).nullable(),
 }).strict();
 // settingsId is assigned only in the main process; the remote schema rejects it.
@@ -122,7 +123,7 @@ export const discoveredStickerSchema = stickerBaseSchema.extend({ searchTerms: s
 export type DiscoveredSticker = z.infer<typeof discoveredStickerSchema>;
 export type Sticker = z.infer<typeof stickerSchema>;
 const stateBaseSchema = z.object({
-  desktop: z.object({ notifications: z.enum(['allowed', 'denied']).optional(), startAtLogin: z.boolean().optional() }).strict().default({}),
+  desktop: z.object({ notifications: z.enum(['allowed', 'denied']).optional(), startAtLogin: z.boolean().optional(), voiceInput: z.string().max(500).optional() }).strict().default({}),
   scheduled: z.array(scheduledJobSchema).max(200).default([]),
   scheduledAttempts: z.array(z.number().int().nonnegative().safe()).max(100).default([]),
   version: z.literal(1), global: globalPreferencesSchema,
@@ -189,11 +190,13 @@ export const actionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('scheduleUpdate'), nonce: z.string().uuid(), text: z.string().max(8000), due: z.number().finite().optional() }).strict(),
   z.object({ type: z.literal('scheduleLogin'), enabled: z.boolean() }).strict(),
   z.object({ type: z.literal('scheduleEnable'), enabled: z.boolean() }).strict(),
-  z.object({ type: z.literal('scheduleOpen'), id: z.string().uuid().optional() }).strict(),
+  z.object({ type: z.literal('scheduleVoiceInput'), device: z.string().max(500) }).strict(),
+  z.object({ type: z.literal('scheduleVoice'), operation: z.enum(['start','pause','delete']) }).strict(),
+  z.object({ type: z.literal('scheduleOpen'), voice: z.boolean().optional(), id: z.string().uuid().optional() }).strict(),
   z.object({ type: z.literal('scheduleSave'), sendNow: z.boolean().optional(), nonce: z.string().uuid(), text: z.string().max(8000), due: z.number().int().nonnegative().safe() }).strict(),
-  z.object({ type: z.literal('scheduleClose'), text: z.string().max(8000).optional(), due: z.number().optional() }).strict(),
+  z.object({ type: z.literal('scheduleClose'), text: z.string().max(8000).optional(), due: z.number().optional(), discard: z.boolean().optional() }).strict(),
   z.object({ type: z.literal('scheduleFile'), remove: z.boolean().optional() }).strict(),
-  z.object({ type: z.literal('scheduleJob'), id: z.string().uuid(), operation: z.enum(['discard', 'send', 'open', 'text-only', 'undo', 'copy']) }).strict(),
+  z.object({ type: z.literal('scheduleJob'), id: z.string().uuid(), operation: z.enum(['discard', 'send', 'open', 'text-only', 'undo', 'copy', 'save-recording']) }).strict(),
   z.object({ type: z.literal('scheduleNotNow') }).strict(),
   z.object({ type: z.literal('scheduleClear') }).strict(),
   z.object({ type: z.literal('preferences'), scope: scopeSchema, patch: preferencesPatchSchema }).strict()
@@ -236,7 +239,7 @@ export const actionSchema = z.discriminatedUnion('type', [
 ]);
 export type Action = z.infer<typeof actionSchema>;
 export type ActionResult = { ok: boolean; error?: string; message?: string };
-export interface DesktopAPI { scheduleFile(file: File, nonce: string): Promise<ActionResult>; subscribePanelNavigation(fn: (panel: Panel) => void): () => void; shieldReady(nonce: string, reducedMotion: boolean): Promise<void>; shieldFaded(nonce: string): Promise<void>; status(): Promise<Status>; models(provider: Provider, refresh?: boolean): Promise<ModelsResult>; action(action: Action): Promise<ActionResult>; subscribe(fn: (status: StatusUpdate) => void): () => void }
+export interface DesktopAPI { voiceRecording(request: { id: string; phase: 'segment' | 'finish' }): Promise<{ ok: boolean; segment?: string; error?: string }>; voiceChunk(request: { id: string; segment: string; bytes: Uint8Array; peaks: number[]; duration: number }): Promise<ActionResult>; scheduleFile(file: File, nonce: string): Promise<ActionResult>; subscribePanelNavigation(fn: (panel: Panel) => void): () => void; shieldReady(nonce: string, reducedMotion: boolean): Promise<void>; shieldFaded(nonce: string): Promise<void>; status(): Promise<Status>; models(provider: Provider, refresh?: boolean): Promise<ModelsResult>; action(action: Action): Promise<ActionResult>; subscribe(fn: (status: StatusUpdate) => void): () => void }
 
 export function apiKeyError(provider: Provider, key: string): string | undefined {
   if (!/^sk-[A-Za-z0-9_-]{16,500}$/.test(key)) return 'This does not look like a valid API key.';

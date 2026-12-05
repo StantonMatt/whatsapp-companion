@@ -23,3 +23,4 @@ test('failed deletion is retried without restarting or following other paths',as
  vi.mocked(unlink).mockRejectedValueOnce(Object.assign(new Error('busy'),{code:'EBUSY'}));await files.remove(file);expect(await readdir(files.directory)).toHaveLength(1);
  await vi.advanceTimersByTimeAsync(30_000);await vi.waitFor(async()=>expect(await readdir(files.directory)).toHaveLength(0));
 });
+test('only audio formats WhatsApp plays inline are sent as audio',async()=>{expect(await files.copyBytes(Uint8Array.of(1),'song.mp3','audio/mpeg')).toMatchObject({kind:'audio'});expect(await files.copyBytes(Uint8Array.of(1),'take.wav','audio/wav')).toMatchObject({kind:'document'});expect(await files.copyBytes(Uint8Array.of(1),'take.flac','audio/flac')).toMatchObject({kind:'document'});});

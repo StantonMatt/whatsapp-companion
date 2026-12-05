@@ -6,9 +6,11 @@ import { join, resolve } from 'node:path';
 import { launchApp, closeApp } from './desktop-harness.mjs';
 export async function runScheduledDesktop() {
  const dataDir=await mkdtemp(join(tmpdir(),'companion-scheduled-'));
+ const wav=Buffer.alloc(44+48000*2*10);wav.write('RIFF');wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(48000,24);wav.writeUInt32LE(96000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(wav.length-44,40);for(let i=0;i<48000*10;i++)wav.writeInt16LE(Math.round(Math.sin(i*2*Math.PI*440/48000)*12000),44+i*2);const audioPath=join(dataDir,'fake-mic.wav');await writeFile(audioPath,wav);
+ const mediaArgs=['--use-fake-device-for-media-stream',`--use-file-for-fake-audio-capture=${audioPath}`];
  let app;
  try {
-  app=await launchApp({chromiumSandbox:true,args:[resolve('.'),'--fixture',`--data-dir=${dataDir}`],cwd:resolve('.')},dataDir);
+  app=await launchApp({chromiumSandbox:true,args:[...mediaArgs,resolve('.'),'--fixture',`--data-dir=${dataDir}`],cwd:resolve('.')},dataDir);
   const remote=app.windows().find(p=>p.url().includes('fixture.html'))??await app.waitForEvent('window', {predicate:p=>p.url().includes('fixture.html')});
   const local=app.windows().find(p=>p.url().includes('/ui/'))??await app.waitForEvent('window',{predicate:p=>p.url().includes('/ui/')});
   await remote.waitForSelector('#companion-overlay');
@@ -76,6 +78,62 @@ export async function runScheduledDesktop() {
     await app.evaluate(({BrowserWindow,powerMonitor},due)=>{Date.now=()=>due;BrowserWindow.getAllWindows()[0].isFocused=()=>false;BrowserWindow.getAllWindows()[0].hide();powerMonitor.emit('resume');},due+1000);
     await expect.poll(()=>remote.evaluate(()=>window.fixtureScheduledSent.length),{timeout:15000}).toBe(index+2);
   }
+  await app.evaluate(({BrowserWindow})=>{Date.now=globalThis.fixtureClock;BrowserWindow.getAllWindows()[0].show();BrowserWindow.getAllWindows()[0].focus();});
+  await local.evaluate(()=>window.companion.action({type:'panel',panel:null}));
+  // Empty-composer mic menu records only in Companion, never on WhatsApp.
+  await remote.evaluate(()=>{window.fixtureVoiceTest=true;document.querySelector('footer [role=textbox]').dispatchEvent(new Event('input',{bubbles:true}));});
+  await remote.locator('footer .fixture-voice').click({button:'right'});await remote.keyboard.press('Enter');
+  await expect(local.getByRole('dialog',{name:'Schedule voice message',exact:true})).toBeVisible();
+  await expect(local.getByRole('timer')).toContainText('0:02',{timeout:10000});
+  await local.screenshot({path:join(screenshotDir,'fixture-voice-recording.png')});
+  await local.getByRole('button',{name:'Pause recording',exact:true}).click();
+  await expect(local.getByRole('button',{name:'Play',exact:true})).toBeVisible();
+  let voiceStatus=await local.evaluate(()=>window.companion.status());
+  expect(voiceStatus.schedule.editor.file.kind).toBe('voice');expect(voiceStatus.schedule.editor.file.duration).toBeGreaterThan(1);expect(voiceStatus.schedule.editor.file.mime).toBe('audio/ogg; codecs=opus');
+  expect(await remote.evaluate(()=>window.fixtureNativeRecorderOpened??0)).toBe(0);
+  await local.getByRole('button',{name:'Play',exact:true}).click();await expect.poll(()=>local.locator('audio').evaluate(a=>a.currentTime)).toBeGreaterThan(.1);
+  await local.getByRole('button',{name:'Pause',exact:true}).click();
+  await local.keyboard.press('Escape');await expect(local.getByText('Discard this voice message?',{exact:true})).toBeVisible();await expect(local.getByRole('button',{name:'Keep',exact:true})).toBeFocused();await local.keyboard.press('Escape');await expect(local.getByText('Discard this voice message?',{exact:true})).toHaveCount(0);
+  await local.getByRole('button',{name:'Continue recording',exact:true}).click();await expect(local.getByRole('timer')).toContainText('0:04',{timeout:10000});
+  // Hiding pauses and persists, including the second take.
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].hide());
+  await expect.poll(async()=>(await local.evaluate(()=>window.companion.status())).schedule.editor.voice.recording).toBe(false);
+  await expect.poll(async()=>(await local.evaluate(()=>window.companion.status())).schedule.editor.file.duration).toBeGreaterThan(3);
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].show());
+  await local.getByRole('button',{name:'In 1 hour',exact:true}).click();expect(await local.evaluate(async due=>{const s=await window.companion.status();return window.companion.action({type:'scheduleSave',nonce:s.schedule.editor.nonce,text:'',due});},Date.now()+6*3600_000)).toEqual({ok:true});
+  voiceStatus=await local.evaluate(()=>window.companion.status());const voiceJob=voiceStatus.state.scheduled.find(j=>j.file?.kind==='voice');expect(voiceJob).toBeTruthy();
+  await local.evaluate(()=>window.companion.action({type:'panel',panel:'scheduled-chat'}));await expect(local.locator('.voice-player')).toHaveCount(1);await local.screenshot({path:join(screenshotDir,'fixture-voice-chat.png')});
+  await local.evaluate(()=>window.companion.action({type:'panel',panel:'scheduled'}));await local.screenshot({path:join(screenshotDir,'fixture-voice-global.png')});
+  await app.evaluate(({BrowserWindow,powerMonitor},due)=>{Date.now=()=>due;BrowserWindow.getAllWindows()[0].isFocused=()=>false;BrowserWindow.getAllWindows()[0].hide();powerMonitor.emit('resume');},voiceJob.due+1000);
+  await expect.poll(async()=>(await local.evaluate(()=>window.companion.status())).state.scheduled.find(j=>j.id===voiceJob.id).state,{timeout:15000}).toBe('sent');
+  expect(await remote.evaluate(()=>window.fixtureScheduledSent.at(-1))).toMatchObject({type:'ptt',mime:'audio/ogg; codecs=opus',waveform:expect.any(Array)});
+  await app.evaluate(({BrowserWindow})=>{Date.now=globalThis.fixtureClock;BrowserWindow.getAllWindows()[0].show();});
+  // MP3 follows AUDIO; WAV uses document because WhatsApp rejects inline WAV.
+  const mp3=await readFile(resolve('tests/fixtures/tone.mp3'));
+  for(const [index,bytes,name,mime,type] of [[0,wav,'saved-tone.wav','audio/wav','document'],[1,mp3,'saved-tone.mp3','audio/mpeg','audio']]) {
+   await local.evaluate(()=>window.companion.action({type:'scheduleOpen'}));
+   expect(await local.evaluate(async ({bytes,name,mime})=>{const s=await window.companion.status();return window.companion.scheduleFile(new File([new Uint8Array(bytes)],name,{type:mime}),s.schedule.editor.nonce);},{bytes:Array.from(bytes),name,mime})).toEqual({ok:true});
+   expect((await local.evaluate(()=>window.companion.status())).schedule.editor.file.kind).toBe(type);
+   const audioDue=Date.now()+(index+7)*3600_000;expect(await local.evaluate(async due=>{const s=await window.companion.status();return window.companion.action({type:'scheduleSave',nonce:s.schedule.editor.nonce,text:'',due});},audioDue)).toEqual({ok:true});
+   await app.evaluate(({BrowserWindow,powerMonitor},due)=>{Date.now=()=>due;BrowserWindow.getAllWindows()[0].hide();powerMonitor.emit('resume');},audioDue+1000);
+   await expect.poll(()=>remote.evaluate(()=>window.fixtureScheduledSent.at(-1)),{timeout:15000}).toMatchObject({type,mime,name});
+   await app.evaluate(({BrowserWindow})=>{Date.now=globalThis.fixtureClock;BrowserWindow.getAllWindows()[0].show();});await local.evaluate(()=>window.companion.action({type:'panel',panel:null}));
+  }
+  // Both empty-composer menu choices are keyboard accessible.
+  await remote.locator('footer .fixture-voice').focus();await remote.keyboard.press('Shift+F10');await remote.keyboard.press('ArrowDown');await remote.keyboard.press('Enter');
+  await expect(local.getByRole('dialog',{name:'Schedule message',exact:true})).toBeVisible();await local.getByRole('button',{name:'Cancel',exact:true}).click();
+  // A chat switch, lock and suspend all pause the same durable draft.
+  await local.evaluate(()=>window.companion.action({type:'scheduleOpen',voice:true}));await expect(local.getByRole('timer')).toContainText('0:02',{timeout:10000});
+  await remote.locator('#group').click();await expect.poll(async()=>(await local.evaluate(()=>window.companion.status())).schedule.editor).toBeUndefined();
+  await remote.locator('#friend').click();await expect(local.getByRole('dialog',{name:'Schedule voice message',exact:true})).toBeVisible();await expect(local.getByRole('button',{name:'Play',exact:true})).toBeVisible();
+  for(const event of ['lock-screen','suspend']){await local.getByRole('button',{name:'Continue recording',exact:true}).click();await expect(local.getByRole('button',{name:'Pause recording',exact:true})).toBeVisible();await app.evaluate(({powerMonitor},event)=>powerMonitor.emit(event),event);await expect(local.getByRole('button',{name:'Play',exact:true})).toBeVisible();}
+  await local.getByRole('button',{name:'Continue recording',exact:true}).click();await expect(local.getByRole('button',{name:'Pause recording',exact:true})).toBeVisible();
+  await remote.evaluate(()=>{const timer=document.createElement('span');timer.setAttribute('role','timer');timer.textContent='0:00';timer.id='native-recorder-test';document.querySelector('#main footer').append(timer);});
+  await expect(local.getByRole('button',{name:'Play',exact:true})).toBeVisible();await remote.evaluate(()=>document.querySelector('#native-recorder-test').remove());
+  await local.getByRole('button',{name:'Cancel',exact:true}).click();await local.getByRole('button',{name:'Discard',exact:true}).click();
+  await expect.poll(async()=>(await readdir(join(dataDir,'voice-drafts'))).length).toBe(0);
+  await remote.locator('footer .fixture-voice').click();expect(await remote.evaluate(()=>window.fixtureNativeRecorderOpened)).toBe(1);
+  console.log('PASS scheduled voice: mic menu, immediate trusted recording, Ogg/Opus remux, playback, discard/Keep focus, resume, hide pause, PTT, saved MP3 inline AUDIO and WAV document');
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].show());
   await local.evaluate(()=>window.companion.action({type:'panel',panel:'scheduled'}));
   await local.screenshot({path:join(screenshotDir,'fixture-global-dark.png')});
@@ -92,7 +150,7 @@ export async function runScheduledDesktop() {
    {...template,id:randomUUID(),state:'attempting',text:'Interrupted restart fixture',due:realNow-60_000,sentAt:undefined,attemptId:randomUUID(),attemptedAt:realNow-30_000}
   ];stored.scheduledAttempts=[];
   await writeFile(join(dataDir,'companion.json'),JSON.stringify(stored));
-  app=await launchApp({chromiumSandbox:true,args:[resolve('.'),'--fixture',`--data-dir=${dataDir}`],cwd:resolve('.')},dataDir);
+  app=await launchApp({chromiumSandbox:true,args:[...mediaArgs,resolve('.'),'--fixture',`--data-dir=${dataDir}`],cwd:resolve('.')},dataDir);
   await expect.poll(()=>app.windows().some(p=>p.url().includes('fixture.html'))).toBe(true);
   const restartedRemote=app.windows().find(p=>p.url().includes('fixture.html')),restartedLocal=app.windows().find(p=>p.url().includes('/ui/'));
   await restartedRemote.waitForSelector('#companion-overlay');

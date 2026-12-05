@@ -44,3 +44,11 @@ test.each(['outer','registration','ack'])('timed-out %s send keeps exclusivity u
  const direct=await page.eval(directStickerScript({phase:'resolve',nonce:randomUUID(),deadline:Date.now()+1000}));expect(direct.code).toBe('in-flight');expect(send).toHaveBeenCalledOnce();
  finish(stage==='outer'?[Promise.resolve({}),Promise.resolve()]:{});await new Promise(r=>setTimeout(r,0));expect(page.__whatsappCompanionScheduledInFlight).toBeUndefined();
 });
+test.each(['audio','voice'] as const)('%s uses the dedicated prep flag and confirms through the normal pipeline',async kind=>{
+ const bound=await args(),bytes=Buffer.from('disposable audio'),file={id:randomUUID(),hash:createHash('sha256').update(bytes).digest('hex'),name:kind==='voice'?'Voice message.ogg':'tone.mp3',mime:kind==='voice'?'audio/ogg; codecs=opus':'audio/mpeg',size:bytes.length,kind,...(kind==='voice'?{duration:2.5,waveform:Array(64).fill(42)}:{})};page.fetch=async()=>new Response(bytes);const prep=vi.spyOn(page.require('WAWebPrepRawMedia'),'prepRawMedia');
+ expect(await call({...bound,text:'',file,url:`companion-scheduled://transfer/${randomUUID()}`})).toMatchObject({outcome:'confirmed'});expect(prep.mock.calls[0][1]).toMatchObject({isPtt:kind==='voice',isAudio:kind==='audio',asDocument:false});expect(page.fixtureScheduledSent[0].type).toBe(kind==='voice'?'ptt':'audio');if(kind==='voice')expect((prep.mock.calls[0][1] as any).precomputedFields.duration).toBe(3);
+});
+test('a changed PTT prep result disables before sending rather than falling back to an audio file',async()=>{
+ const bound=await args(),bytes=Buffer.from('ptt'),send=vi.fn();page.fetch=async()=>new Response(bytes);vi.spyOn(page.require('WAWebPrepRawMedia'),'prepRawMedia').mockReturnValue({waitForPrep:async()=>({type:'audio',mimetype:'audio/ogg'}),sendToChat:send});
+ expect(await call({...bound,text:'',file:{id:randomUUID(),hash:createHash('sha256').update(bytes).digest('hex'),name:'Voice message.ogg',mime:'audio/ogg; codecs=opus',size:3,kind:'voice',duration:2,waveform:Array(64).fill(1)},url:`companion-scheduled://transfer/${randomUUID()}`})).toMatchObject({outcome:'not-sent',code:'whatsapp-changed',fatal:true});expect(send).not.toHaveBeenCalled();
+});

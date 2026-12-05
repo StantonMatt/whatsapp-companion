@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { emptySnapshot, initialState, stateSchema, type Panel, type State } from '../src/shared/model';
 import { ScheduledController } from '../src/main/scheduled-controller';
 import type { Store } from '../src/main/store';
+import { VoiceDrafts } from '../src/main/voice-drafts';
+import { recordedOggOpus, webmOpus } from '../src/shared/voice-format';
 vi.mock('electron',()=>({clipboard:{writeText:vi.fn()},dialog:{showOpenDialog:vi.fn()},Notification:{isSupported:()=>false}}));
 let directory:string,controller:ScheduledController;
 let state=initialState(),panel:Panel=null;
@@ -98,4 +100,98 @@ test('a same-name chat transition during resolution rejects the stale result and
  snapshot.conversationOpen=false;await controller.observe();snapshot.conversationOpen=true;await controller.observe();
  execute.mockResolvedValueOnce({destination:{...destination,wid:'999999@c.us'},fingerprint:'scheduled-local-v1|1.2.3',draft:''});resolve({destination,fingerprint:'scheduled-local-v1|1.2.3',draft:''});await pending;
  await expect.poll(()=>controller.chatWid).toBe('999999@c.us');expect(execute).toHaveBeenCalledTimes(2);
+});
+test('voice stays a durable per-chat draft after chat switch and never alters the text composer',async()=>{
+ snapshot.draft='';execute.mockResolvedValue({destination,fingerprint:'scheduled-local-v1|1.2.3',draft:''});await controller.openEditor(undefined,true);
+ const id=controller.runtime.editor!.voice!.id,segment=await controller.voiceRecording(id,'segment');const {readFile}=await import('node:fs/promises');await controller.voices.append(id,segment!,await readFile('tests/fixtures/voice.webm'),[.1,.7,.2],2.5);await controller.voiceRecording(id,'finish');
+ expect(controller.runtime.editor).toMatchObject({text:'',file:{kind:'voice'},voice:{recording:false}});controller.closeEditor();expect(draft).not.toHaveBeenCalled();await controller.voices.update(id,Date.now()+3600000);
+ await controller.openEditor();expect(controller.runtime.editor!.voice!.id).toBe(id);expect(controller.runtime.editor!.file?.duration).toBeGreaterThan(2);
+ await controller.action({type:'scheduleSave',nonce:controller.runtime.editor!.nonce,text:'',due:Date.now()+3600000});expect(state.scheduled[0].file?.kind).toBe('voice');expect(draft).not.toHaveBeenCalled();expect(controller.voices.drafts.size).toBe(0);
+});
+test('voice editing keeps the original file on Cancel and replaces it only on Save',async()=>{
+ snapshot.draft='';execute.mockResolvedValue({destination,fingerprint:'scheduled-local-v1|1.2.3',draft:''});await controller.openEditor(undefined,true);const {readFile}=await import('node:fs/promises');const tone=await readFile('tests/fixtures/voice.webm');let id=controller.runtime.editor!.voice!.id,segment=await controller.voiceRecording(id,'segment');await controller.voices.append(id,segment!,tone,[.2],2.5);await controller.voiceRecording(id,'finish');await controller.action({type:'scheduleSave',nonce:controller.runtime.editor!.nonce,text:'',due:Date.now()+3600000});const saved=state.scheduled[0],original=saved.file;
+ await controller.openEditor(saved.id);await controller.startVoice();id=controller.runtime.editor!.voice!.id;segment=await controller.voiceRecording(id,'segment');await controller.voices.append(id,segment!,tone,[.5],2.5);await controller.voiceRecording(id,'finish');controller.closeEditor(undefined,undefined,true);await controller.voices.update(id).catch(()=>{});expect(state.scheduled[0].file).toEqual(original);expect((await controller.files.response(new Request(controller.files.grant(original!)))).ok).toBe(true);
+ await controller.openEditor(saved.id);await controller.startVoice();id=controller.runtime.editor!.voice!.id;segment=await controller.voiceRecording(id,'segment');await controller.voices.append(id,segment!,tone,[.9],2.5);await controller.voiceRecording(id,'finish');await controller.action({type:'scheduleSave',nonce:controller.runtime.editor!.nonce,text:'',due:Date.now()+3600000});expect(state.scheduled[0].file?.id).not.toBe(original?.id);
+});
+test('voice Undo restores a paused disk draft without touching the empty composer',async()=>{
+ snapshot.draft='';execute.mockResolvedValue({destination,fingerprint:'scheduled-local-v1|1.2.3',draft:''});await controller.openEditor(undefined,true);const id=controller.runtime.editor!.voice!.id,segment=await controller.voiceRecording(id,'segment'),{readFile}=await import('node:fs/promises');await controller.voices.append(id,segment!,await readFile('tests/fixtures/voice.webm'),[.1,.7],2.5);await controller.voiceRecording(id,'finish');await controller.action({type:'scheduleSave',nonce:controller.runtime.editor!.nonce,text:'',due:Date.now()+3600000});const saved=state.scheduled[0];
+ await controller.action({type:'scheduleJob',id:saved.id,operation:'undo'});expect(state.scheduled).toHaveLength(0);expect(controller.runtime.editor).toMatchObject({file:saved.file,voice:{recording:false,duration:saved.file?.duration}});expect(draft).not.toHaveBeenCalled();
+});
+
+test.each(['undo', 'edit'] as const)('%s then continue preserves the encoded original through a chat-switch draft', async restore => {
+ snapshot.draft='';execute.mockResolvedValue({destination,fingerprint:'scheduled-local-v1|1.2.3',draft:''});
+ const tone=await readFile('tests/fixtures/voice.webm');
+ await controller.openEditor(undefined,true);
+ let id=controller.runtime.editor!.voice!.id;
+ let segment=await controller.voiceRecording(id,'segment');
+ await controller.voices.append(id,segment!,tone,[.2,.8],2.5);await controller.voiceRecording(id,'finish');
+ await controller.action({type:'scheduleSave',nonce:controller.runtime.editor!.nonce,text:'',due:Date.now()+3600000});
+ const saved=state.scheduled[0],original=saved.file!;
+ const originalResponse=await controller.files.response(new Request(controller.files.grant(original)));
+ const originalPackets=recordedOggOpus(new Uint8Array(await originalResponse.arrayBuffer())).packets;
+ if(restore==='undo') await controller.action({type:'scheduleJob',id:saved.id,operation:'undo'});
+ else await controller.openEditor(saved.id);
+ await controller.startVoice();
+ expect(controller.runtime.editor!.voice!.duration).toBe(original.duration);
+ id=controller.runtime.editor!.voice!.id;
+ segment=await controller.voiceRecording(id,'segment');
+ await controller.voices.append(id,segment!,tone,[.7,.1],5);await controller.voiceRecording(id,'finish');
+ controller.closeEditor();await controller.voices.settled();
+ await controller.openEditor(restore==='edit'?saved.id:undefined);
+ const restored=controller.runtime.editor!.file!;
+ expect(restored.duration).toBeGreaterThan(4.9);
+ const response=await controller.files.response(new Request(controller.files.grant(restored)));
+ const packets=recordedOggOpus(new Uint8Array(await response.arrayBuffer())).packets;
+ expect(packets.map(p=>Array.from(p))).toEqual([...originalPackets,...webmOpus(tone).packets].map(p=>Array.from(p)));
+ if(restore==='edit') expect((await controller.files.response(new Request(controller.files.grant(original)))).ok).toBe(true);
+});
+
+test.each([false,true])('voice save retains a crash-recoverable checkpoint exactly when durability is uncertain (%s)',async warning=>{
+ snapshot.draft='';execute.mockResolvedValue({destination,fingerprint:'scheduled-local-v1|1.2.3',draft:''});
+ await controller.openEditor(undefined,true);
+ const id=controller.runtime.editor!.voice!.id,segment=await controller.voiceRecording(id,'segment');
+ await controller.voices.append(id,segment!,await readFile('tests/fixtures/voice.webm'),[.2,.8],2.5);await controller.voiceRecording(id,'finish');
+ durabilityWarning=warning;
+ await controller.action({type:'scheduleSave',nonce:controller.runtime.editor!.nonce,text:'',due:Date.now()+3600000});
+ const saved=state.scheduled[0];expect(saved.file?.kind).toBe('voice');
+ expect(controller.runtime.editor).toBeUndefined();expect(controller.voices.drafts.size).toBe(0);
+ // Simulate the prior manifest surviving a crash, then run startup recovery/GC.
+ state.scheduled=[];
+ const recovered=new VoiceDrafts(directory,controller.files,()=>state.scheduled);await recovered.ready;
+ await controller.files.collect([...recovered.drafts.values()].flatMap(d=>d.file?[d.file]:[]));
+ expect(recovered.drafts.size).toBe(warning?1:0);
+ if(warning){
+  const d=recovered.get(id);expect(d.duration).toBeGreaterThan(2.4);
+  const response=await controller.files.response(new Request(controller.files.grant(d.file!)));
+  expect(response.ok).toBe(true);expect(recordedOggOpus(new Uint8Array(await response.arrayBuffer())).packets.length).toBeGreaterThan(0);
+ } else expect(await readdir(controller.files.directory)).toEqual([]);
+});
+
+test('a later durable deletion retires an uncertain voice checkpoint without resurrecting the recording',async()=>{
+ snapshot.draft='';execute.mockResolvedValue({destination,fingerprint:'scheduled-local-v1|1.2.3',draft:''});
+ await controller.openEditor(undefined,true);
+ const id=controller.runtime.editor!.voice!.id,segment=await controller.voiceRecording(id,'segment');
+ await controller.voices.append(id,segment!,await readFile('tests/fixtures/voice.webm'),[.2],2.5);await controller.voiceRecording(id,'finish');
+ durabilityWarning=true;
+ await controller.action({type:'scheduleSave',nonce:controller.runtime.editor!.nonce,text:'',due:Date.now()+3600000});
+ expect(await readdir(controller.voices.directory)).toContain(`${id}.json`);
+ durabilityWarning=false;
+ await controller.action({type:'scheduleJob',id:state.scheduled[0].id,operation:'discard'});await controller.voices.settled();
+ const recovered=new VoiceDrafts(directory,controller.files,()=>state.scheduled);await recovered.ready;
+ expect(recovered.drafts.size).toBe(0);expect(await readdir(controller.voices.directory)).toEqual([]);
+});
+
+test('a durable Undo after an uncertain save recovers only the restored draft, not its retired save checkpoint',async()=>{
+ snapshot.draft='';execute.mockResolvedValue({destination,fingerprint:'scheduled-local-v1|1.2.3',draft:''});
+ await controller.openEditor(undefined,true);
+ const id=controller.runtime.editor!.voice!.id,segment=await controller.voiceRecording(id,'segment');
+ await controller.voices.append(id,segment!,await readFile('tests/fixtures/voice.webm'),[.2],2.5);await controller.voiceRecording(id,'finish');
+ durabilityWarning=true;
+ await controller.action({type:'scheduleSave',nonce:controller.runtime.editor!.nonce,text:'',due:Date.now()+3600000});
+ durabilityWarning=false;
+ await controller.action({type:'scheduleJob',id:state.scheduled[0].id,operation:'undo'});await controller.voices.settled();
+ const restored=controller.runtime.editor!;
+ const recovered=new VoiceDrafts(directory,controller.files,()=>state.scheduled);await recovered.ready;
+ expect(recovered.drafts.size).toBe(1);expect(recovered.get(restored.voice!.id).file).toEqual(restored.file);
+ expect(recovered.drafts.has(id)).toBe(false);
 });

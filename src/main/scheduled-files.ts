@@ -6,6 +6,9 @@ import { Transform, Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { SCHEDULE_FILE_MAX, scheduledFileSchema, type ScheduledFile } from '../shared/scheduled-message';
 export const SCHEDULE_SCHEME = 'companion-scheduled';
+// WhatsApp Web plays these inline; others (WAV, FLAC, AIFF, WebM) fail its media repair, so they go as documents.
+const INLINE_AUDIO = new Set(['audio/mpeg', 'audio/mp4', 'audio/aac', 'audio/ogg', 'audio/amr']);
+
 export class ScheduledFiles {
   readonly directory: string;
   private cleanup: Promise<void> = Promise.resolve();
@@ -47,9 +50,9 @@ export class ScheduledFiles {
       } }), createWriteStream(temp, { flags: 'wx', mode: 0o600 }));
       const saved = await open(temp, 'r+'); try { await saved.sync(); } finally { await saved.close(); }
       const name = basename(source).slice(0,255), ext = name.split('.').pop()?.toLowerCase();
-      const inferred: Record<string,string> = { png:'image/png', jpg:'image/jpeg', jpeg:'image/jpeg', gif:'image/gif', webp:'image/webp', mp4:'video/mp4', mov:'video/quicktime', pdf:'application/pdf', txt:'text/plain' };
+      const inferred: Record<string,string> = { png:'image/png', jpg:'image/jpeg', jpeg:'image/jpeg', gif:'image/gif', webp:'image/webp', mp4:'video/mp4', mov:'video/quicktime', pdf:'application/pdf', txt:'text/plain', mp3:'audio/mpeg', m4a:'audio/mp4', aac:'audio/aac', wav:'audio/wav', ogg:'audio/ogg', opus:'audio/ogg', flac:'audio/flac', webm:'video/webm', oga:'audio/ogg', amr:'audio/amr', weba:'audio/webm', m4b:'audio/mp4', mpga:'audio/mpeg', aif:'audio/aiff', aiff:'audio/aiff' };
       if (mime === 'application/octet-stream') mime = inferred[ext ?? ''] ?? mime;
-      const file = scheduledFileSchema.parse({ id, hash: hash.digest('hex'), size, name, mime, kind: mime.startsWith('image/') ? 'image' : mime.startsWith('video/') ? 'video' : 'document' });
+      const file = scheduledFileSchema.parse({ id, hash: hash.digest('hex'), size, name, mime, kind: mime.startsWith('image/') ? 'image' : mime.startsWith('video/') ? 'video' : INLINE_AUDIO.has(mime.split(';')[0].trim()) ? 'audio' : 'document' });
       await rename(temp, this.path(file));
       if (process.platform !== 'win32') { const dir = await open(this.directory, 'r'); try { await dir.sync(); } finally { await dir.close(); } }
       return file;
@@ -64,6 +67,7 @@ export class ScheduledFiles {
     try { await writeFile(temp, bytes, { flag: 'wx', mode: 0o600 }); const file = await this.copy(temp, mime); file.name = basename(name); return scheduledFileSchema.parse(file); }
     finally { await this.deletePath(temp); }
   }
+  async saveAs(file: ScheduledFile, destination: string) { const response=await this.response(new Request(this.grant(file))); if(!response.ok) throw new Error('The recording is missing'); await writeFile(destination, new Uint8Array(await response.arrayBuffer())); }
   grant(file: ScheduledFile) {
     const now = Date.now(); for (const [key, grant] of this.grants) if (grant.expires < now) this.grants.delete(key);
     const ticket = randomUUID(); this.grants.set(ticket, { file, expires: now + 60_000 });

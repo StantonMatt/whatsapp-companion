@@ -105,3 +105,12 @@ export class NotificationConsent {
   }
   close() { this.closed = true; this.finish(false); }
 }
+
+// The local recorder has its own session. Never share this grant with the
+// remote WhatsApp view, subframes, cameras, or an idle/hidden Companion editor.
+export function installLocalRecordingPermissions(controls: WebContents, url: string, recording: () => boolean) {
+  const allow = (contents: WebContents | null, permission: string, details: { isMainFrame: boolean; requestingUrl?: string; mediaTypes?: string[]; mediaType?: string }) =>
+    contents === controls && permission === 'media' && details.isMainFrame && details.requestingUrl === url && recording() && details.mediaType !== 'video' && (!details.mediaTypes || details.mediaTypes.length === 1 && details.mediaTypes[0] === 'audio');
+  controls.session.setPermissionCheckHandler((contents, permission, _origin, details) => allow(contents, permission, details));
+  controls.session.setPermissionRequestHandler((contents, permission, callback, details) => callback(allow(contents, permission, details)));
+}

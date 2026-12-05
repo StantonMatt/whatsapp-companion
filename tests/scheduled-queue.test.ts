@@ -51,3 +51,6 @@ test('an explicit Send now clears the draft retry deferral',async()=>{
  const h=harness();const j=job();h.add(j);h.send.mockResolvedValueOnce({outcome:'not-sent',code:'draft'});h.queue.start();await vi.advanceTimersByTimeAsync(0);
  expect(h.state.scheduled[0].state).toBe('waiting-draft');h.queue.sendNow(j.id);await vi.advanceTimersByTimeAsync(0);expect(h.send).toHaveBeenCalledTimes(2);expect(h.state.scheduled[0].state).toBe('sent');h.queue.close();
 });
+test('voice jobs preserve PTT metadata and follow composition, crash and rate rules',async()=>{
+ const opts={composing:true},h=harness(opts),j={...job(),text:'',file:{id:randomUUID(),hash:'a'.repeat(64),name:'Voice message.ogg',mime:'audio/ogg; codecs=opus',size:100,kind:'voice' as const,duration:30,waveform:Array(64).fill(50)}};h.add(j);h.queue.start();await vi.advanceTimersByTimeAsync(5000);expect(h.send).not.toHaveBeenCalled();opts.composing=false;h.queue.wake();await vi.advanceTimersByTimeAsync(0);expect(h.send).toHaveBeenCalledWith(expect.objectContaining({file:j.file,state:'attempting'}));expect(h.state.scheduled[0].state).toBe('sent');h.queue.close();
+});

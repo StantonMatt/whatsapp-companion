@@ -38,7 +38,7 @@ import { PickerDiagnostics } from './picker-diagnostics';
 import { DirectStickerSender } from './direct-sticker-sender';
 import { DirectStickerSafety } from './direct-sticker-safety';
 import { installEditContextMenus } from './context-menu';
-import { installRemotePermissions, NotificationConsent } from './permissions';
+import { installLocalRecordingPermissions, installRemotePermissions, NotificationConsent } from './permissions';
 import { StartAtLogin, loginExecutable } from './autostart';
 import { createCompanionTray } from './tray';
 import { unreadCountFromTitle } from './tray-badge';
@@ -286,7 +286,7 @@ async function start() {
   const syncChrome = () => {
     if (closing || remote.webContents.isDestroyed() || controls.webContents.isDestroyed()) return;
     const bounds = shieldPanel ?? controls.getBounds(), zoom = remote.webContents.getZoomFactor();
-    chromeSync.next({ type: 'chrome', panel, pending: pendingChrome, aiFeatures: store.state.global.aiFeatures, scheduledEnabled: scheduler?.queue.enabled() ?? store.state.global.scheduledSend, scheduled: store.state.scheduled.map(j => ({ wid: j.destination.wid, title: j.destination.title, due: j.due, state: j.state })), scheduledWid: scheduler?.chatWid,
+    chromeSync.next({ type: 'chrome', panel, pending: pendingChrome, aiFeatures: store.state.global.aiFeatures, scheduledEnabled: scheduler?.queue.enabled() ?? store.state.global.scheduledSend, scheduled: store.state.scheduled.map(j => ({ wid: j.destination.wid, title: j.destination.title, due: j.due, state: j.state })), scheduledWid: scheduler?.chatWid, voiceDrafts:scheduler?.runtime.voiceDrafts,
       panelBounds: panel ? { left: bounds.x / zoom, right: (bounds.x + bounds.width) / zoom } : null });
   };
   let initialBoundsLogged = false;
@@ -608,7 +608,7 @@ async function start() {
     if (mainFrame && !inPlace) { statusPublisher.reset(); panel = null; panelChat = null; cancelSticker(); finishMakerInput(); clearStickerShield(true); layout(); assistant.activity(); }
   });
   controls.webContents.on('did-start-loading', () => statusPublisher.reset());
-  controls.webContents.on('did-finish-load', () => { void scheduler?.action({type:'scheduleComposition',composing:false}); statusPublisher.reset(); publish(); });
+  controls.webContents.on('did-finish-load', () => { scheduler?.pauseVoice(); void scheduler?.action({type:'scheduleComposition',composing:false}); statusPublisher.reset(); publish(); });
   controls.webContents.on('destroyed', () => statusPublisher.reset());
   const stickerInbox = new StickerInbox(store, () => {
     stickerTags.observe();
@@ -737,6 +737,19 @@ async function start() {
     if (stickerTransfer.send?.id === id && stickerTransfer.revokeIfNotAuthorized()) { stopStickerLookup(); clearStickerShield(); }
     stickerBlobErrors.delete(id);
   };
+  ipcMain.handle('companion:voice-recording', async (event, raw: unknown) => {
+    if(closing||!isLocal(event)) return {ok:false,error:'Denied'};
+    const input=z.object({id:z.string().uuid(),phase:z.enum(['segment','finish'])}).strict().safeParse(raw);
+    if(!input.success) return {ok:false,error:'Invalid recording'};
+    try { const segment=await scheduler!.voiceRecording(input.data.id,input.data.phase); return {ok:true,segment}; }
+    catch(error) { return {ok:false,error:error instanceof Error?error.message:'Couldn’t save recording.'}; }
+  });
+  ipcMain.handle('companion:voice-chunk', async(event,raw:unknown)=>{
+    if(closing||!isLocal(event)) return {ok:false,error:'Denied'};
+    const input=z.object({id:z.string().uuid(),segment:z.string().uuid(),bytes:z.instanceof(Uint8Array).refine(b=>b.length>0&&b.length<=1024*1024),peaks:z.array(z.number().min(0).max(1)).max(1000),duration:z.number().min(0).max(900)}).strict().safeParse(raw);
+    if(!input.success) return {ok:false,error:'Invalid recording chunk'};
+    try {const d=input.data; await scheduler!.voices.append(d.id,d.segment,d.bytes,d.peaks,d.duration);return{ok:true};}catch{return{ok:false,error:'Couldn’t save recording. Check disk space.'};}
+  });
   ipcMain.handle('companion:schedule-file', async (event, raw: unknown) => {
     if (closing || !isLocal(event)) return { ok: false, error: 'Denied' };
     const input = z.object({ bytes: z.instanceof(Uint8Array).refine(b => b.byteLength > 0 && b.byteLength <= 100 * 1024 * 1024), name: z.string().min(1).max(255), mime: z.string().min(1).max(150), nonce: z.string().uuid() }).strict().safeParse(raw);
@@ -986,8 +999,8 @@ async function start() {
           } break;
         }
         case 'navigate': {
-          const v = z.object({ type: z.literal('navigate'), panel: panelSchema }).strict().safeParse(raw);
-          if (v.success) { if (v.data.panel === 'schedule-compose') void scheduler?.openEditor().catch(() => { assistant.message = 'Couldn’t open scheduling for this chat.'; publish(); }); else openPanel(v.data.panel === panel ? null : v.data.panel); } break;
+          const v = z.object({ type: z.literal('navigate'), panel: panelSchema, voice:z.boolean().optional() }).strict().safeParse(raw);
+          if (v.success) { if (v.data.panel === 'schedule-compose') void scheduler?.openEditor(undefined,v.data.voice).catch(() => { assistant.message = 'Couldn’t open scheduling for this chat.'; publish(); }); else openPanel(v.data.panel === panel ? null : v.data.panel); } break;
         }
         case 'chrome': {
           const v = z.object({ type: z.literal('chrome'), rail: z.number().finite().min(0).max(100), listWidth: z.number().finite().min(0).max(1500), theme: z.enum(['dark', 'light']) }).strict().safeParse(raw);
@@ -1049,8 +1062,7 @@ async function start() {
     } finally { permissionDialogsOpen--; startupWatchdog.resetObservations(); }
   }, notifications);
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
-  controls.webContents.session.setPermissionCheckHandler(() => false);
-  controls.webContents.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  installLocalRecordingPermissions(controls.webContents, uiURL, () => !closing && win.isVisible() && !win.isMinimized() && Boolean(scheduler?.queue.enabled() && scheduler?.queue.runtime.editor?.voice?.recording));
   remoteSession.on('will-download', (_event, item) => { item.setSaveDialogOptions({ title: 'Save WhatsApp attachment' }); });
   const remoteLoadRecovery = new RemoteLoadRecovery({
     load: () => { void remote.webContents.loadURL(remoteURL).catch(() => {}); }, stop: () => remote.webContents.stop(),
@@ -1138,13 +1150,15 @@ async function start() {
   win.on('session-end', () => closeWindow?.());
   // Electron emits a cancelable event here; its typings omit that argument.
   scheduler.start();
+  powerMonitor.on('suspend', () => scheduler?.pauseVoice());
+  powerMonitor.on('lock-screen', () => scheduler?.pauseVoice());
   powerMonitor.on('resume', () => scheduler?.queue.wake());
   powerMonitor.on('unlock-screen', () => scheduler?.queue.wake());
   powerMonitor.on('shutdown', (event?: Electron.Event) => { event?.preventDefault(); closeWindow?.(); });
   const recordVisibility = () => {
     const visible = !win.isDestroyed() && win.isVisible() && !win.isMinimized();
     startupDiagnostics.record('visibility', { visible });
-    if (!visible) startupWatchdog.resetObservations();
+    if (!visible) { startupWatchdog.resetObservations(); scheduler?.pauseVoice(); }
     else maybeAskNotifications();
   };
   win.on('show', recordVisibility); win.on('hide', recordVisibility); win.on('minimize', recordVisibility); win.on('restore', recordVisibility);

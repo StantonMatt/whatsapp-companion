@@ -23,6 +23,8 @@ export class Navigation {
   private scheduledWid?: string;
   private schedulePill: HTMLButtonElement;
   private scheduleMenu: HTMLButtonElement;
+  private railRoot: ShadowRoot;
+  private voiceMenu: HTMLButtonElement;
   private holdTimer?: ReturnType<typeof setTimeout>;
   private gesture?: { pointerId: number; button: HTMLElement; swallowed: boolean };
   private lastGeometry = '';
@@ -31,7 +33,7 @@ export class Navigation {
     this.host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483645';
     this.chatHost = doc.createElement('div'); this.chatHost.id = 'companion-chat-settings';
     this.chatHost.style.cssText = 'flex:0 0 40px;width:40px;height:40px;margin-inline:8px;align-self:center';
-    const railRoot = this.host.attachShadow({ mode: 'closed' });
+    const railRoot = this.host.attachShadow({ mode: 'closed' }); this.railRoot=railRoot;
     const chatRoot = this.chatHost.attachShadow({ mode: 'closed' });
     for (const root of [railRoot, chatRoot]) { const style = doc.createElement('style'); style.textContent = css; root.append(style); }
     const button = (key: keyof typeof icons, label: string) => {
@@ -44,7 +46,8 @@ export class Navigation {
     this.schedulePill = doc.createElement('button'); this.schedulePill.className = 'schedule-pill'; this.schedulePill.style.cssText = 'position:fixed;width:auto;height:30px;padding:4px 12px;border-radius:16px;background:var(--active);color:var(--green);font:12px system-ui;pointer-events:auto'; this.schedulePill.hidden = true;
     this.schedulePill.addEventListener('click', e => { if (e.isTrusted) this.emit({ type: 'navigate', panel: 'scheduled-chat' }); }); railRoot.append(this.schedulePill);
     this.scheduleMenu = doc.createElement('button'); this.scheduleMenu.textContent = 'Schedule message'; this.scheduleMenu.hidden = true; this.scheduleMenu.setAttribute('role','menuitem'); this.scheduleMenu.style.cssText = 'position:fixed;width:auto;border-radius:10px;padding:10px 18px;background:var(--active);color:var(--green);font:14px system-ui;pointer-events:auto';
-    this.scheduleMenu.addEventListener('click', e => { if (e.isTrusted) { this.scheduleMenu.hidden = true; this.emit({ type: 'navigate', panel: 'schedule-compose' }); } }); railRoot.append(this.scheduleMenu);
+    this.voiceMenu = doc.createElement('button'); this.voiceMenu.textContent='Schedule voice message'; this.voiceMenu.hidden=true; this.voiceMenu.setAttribute('role','menuitem'); this.voiceMenu.style.cssText=this.scheduleMenu.style.cssText; this.voiceMenu.addEventListener('click',e=>{if(e.isTrusted){this.voiceMenu.hidden=true;this.scheduleMenu.hidden=true;this.emit({type:'navigate',panel:'schedule-compose',voice:true});}}); railRoot.append(this.voiceMenu);
+    this.scheduleMenu.addEventListener('click', e => { if (e.isTrusted) { this.scheduleMenu.hidden = true; this.voiceMenu.hidden = true; this.emit({ type: 'navigate', panel: 'schedule-compose' }); } }); railRoot.append(this.scheduleMenu);
     for (const type of ['contextmenu','keydown','pointerdown','pointerup','pointercancel','click']) doc.addEventListener(type, this.scheduleEntry, true);
     this.cancel = doc.createElement('button'); this.cancel.className = 'cancel'; this.cancel.textContent = 'Cancel automatic reply'; this.cancel.hidden = true;
     this.cancel.addEventListener('click', e => { if (e.isTrusted) this.emit({ type: 'cancelAuto' }); }); railRoot.append(this.cancel);
@@ -55,27 +58,29 @@ export class Navigation {
     if (!event.isTrusted) return;
     const element = event.target instanceof Element ? event.target : null;
     const send = element?.closest<HTMLElement>('#main footer button') ?? element?.closest<HTMLElement>('#main footer [role=button]');
-    const valid = this.doc.querySelector('#main footer [contenteditable=true][role=textbox]') && !this.doc.querySelector('#main footer [data-testid*=quoted], #main footer [data-testid*=reply], #main footer [data-icon=audio-play]') && send && (send.querySelector('[data-icon=send],[data-icon=wds-ic-send-filled]') || /^(send|enviar)$/i.test(send.getAttribute('aria-label') ?? '')) && !this.doc.querySelector('[data-testid=media-editor]');
-    const open = () => { if (!send) return; const rect = send.getBoundingClientRect(); this.scheduleMenu.hidden = false; this.scheduleMenu.style.right = `${Math.max(16,this.doc.documentElement.clientWidth-rect.right)}px`; this.scheduleMenu.style.top = `${rect.top-50}px`; this.scheduleMenu.focus(); };
+    const mic = send && (send.querySelector('[data-icon=ptt],[data-icon=wds-ic-microphone],[data-icon=wds-ic-microphone-filled]') || /^(voice message|mensaje de voz|record voice message)$/i.test(send.getAttribute('aria-label')??'')) && !this.doc.querySelector('#main footer [contenteditable=true][role=textbox]')?.textContent?.replace(/[\u200b\ufeff]/g,'');
+    const valid = this.doc.querySelector('#main footer [contenteditable=true][role=textbox]') && !this.doc.querySelector('#main footer [data-testid*=quoted], #main footer [data-testid*=reply], #main footer [data-icon=audio-play]') && send && (mic || send.querySelector('[data-icon=send],[data-icon=wds-ic-send-filled]') || /^(send|enviar)$/i.test(send.getAttribute('aria-label') ?? '')) && !this.doc.querySelector('[data-testid=media-editor]');
+    const open = () => { if (!send) return; const rect = send.getBoundingClientRect(); this.scheduleMenu.hidden = false; this.scheduleMenu.style.right = `${Math.max(16,this.doc.documentElement.clientWidth-rect.right)}px`; this.scheduleMenu.style.top = `${rect.top-50}px`; if(mic) { this.voiceMenu.hidden=false; this.voiceMenu.style.right=this.scheduleMenu.style.right; this.voiceMenu.style.top=`${rect.top-94}px`; this.voiceMenu.focus(); } else this.scheduleMenu.focus(); };
     if (event.type === 'click' && this.gesture?.swallowed) {
       const gesture = this.gesture; this.gesture = undefined;
       if (send === gesture.button && (event as PointerEvent).pointerId === gesture.pointerId && (event as MouseEvent).button === 0) { event.preventDefault(); event.stopImmediatePropagation(); return; }
     }
     if (event.type === 'pointerdown') {
-      if (!event.composedPath().includes(this.host)) { this.scheduleMenu.hidden = true; }
+      if (!event.composedPath().includes(this.host)) { this.scheduleMenu.hidden = true; this.voiceMenu.hidden = true; }
       clearTimeout(this.holdTimer); this.gesture = undefined;
-      if (valid && (event as PointerEvent).button === 0) {
+      if (valid && !mic && (event as PointerEvent).button === 0) {
         const gesture = { pointerId: (event as PointerEvent).pointerId, button: send!, swallowed: false }; this.gesture = gesture;
         this.holdTimer = setTimeout(() => { gesture.swallowed = true; open(); }, 500);
       }
     }
-    if (event.type === 'pointercancel') { clearTimeout(this.holdTimer); this.gesture = undefined; this.scheduleMenu.hidden = true; }
+    if (event.type === 'pointercancel') { clearTimeout(this.holdTimer); this.gesture = undefined; this.scheduleMenu.hidden = true; this.voiceMenu.hidden = true; }
     if (event.type === 'pointerup' && this.gesture?.pointerId === (event as PointerEvent).pointerId) { clearTimeout(this.holdTimer); if (this.gesture.swallowed) { event.preventDefault(); event.stopImmediatePropagation(); } else this.gesture = undefined; }
     const key = event as KeyboardEvent;
+    if(event.type==='keydown'&&!this.voiceMenu.hidden&&(key.key==='ArrowDown'||key.key==='ArrowUp')){event.preventDefault();event.stopImmediatePropagation();if(this.railRoot.activeElement===this.voiceMenu)this.scheduleMenu.focus();else this.voiceMenu.focus();}
     if (valid && (event.type === 'contextmenu' || event.type === 'keydown' && (key.key === 'ContextMenu' || key.key === 'F10' && key.shiftKey))) { event.preventDefault(); event.stopImmediatePropagation(); open(); }
-    if (event.type === 'keydown' && key.key === 'Escape') this.scheduleMenu.hidden = true;
+    if (event.type === 'keydown' && key.key === 'Escape') { this.scheduleMenu.hidden = true; this.voiceMenu.hidden = true; }
   };
-  scheduled(enabled: boolean, jobs: { wid: string; title: string; due: number; state: string }[], wid?: string) {
+  scheduled(enabled: boolean, jobs: { wid: string; title: string; due: number; state: string }[], wid?: string, drafts: {wid:string;title:string;duration:number}[] = []) {
     this.scheduledEnabled = enabled; this.scheduledJobs = jobs; this.scheduledWid = wid;
     const pending = jobs.filter(j => !['sent'].includes(j.state)), attention = pending.filter(j => ['missed','unknown','failed'].includes(j.state));
     const label = `Scheduled messages${attention.length ? `, ${attention.length} need attention` : pending.length ? `, ${pending.length} scheduled` : ''}`;
@@ -89,6 +94,8 @@ export class Navigation {
     for (const old of this.doc.querySelectorAll('[data-companion-scheduled-marker]')) old.remove();
     for (const row of this.doc.querySelectorAll('#pane-side [role=row], #pane-side [role=listitem]')) {
       const titleNode = row.querySelector<HTMLElement>('[title]'); const title = titleNode?.getAttribute('title');
+      const voice = drafts.filter(d=>d.title===title);
+      if(titleNode&&voice.length===1&&voice[0].duration>0){const mark=this.doc.createElement('span');mark.dataset.companionScheduledMarker='';mark.textContent=`Draft: 🎤 ${Math.floor(voice[0].duration/60)}:${String(Math.floor(voice[0].duration%60)).padStart(2,'0')} `;mark.style.color='var(--green, #00a884)';titleNode.after(mark);}
       const matches = pending.filter(j => j.title === title); const ids = new Set(matches.map(j=>j.wid));
       if (titleNode && matches.length && ids.size === 1) { const mark = this.doc.createElement('span'); mark.dataset.companionScheduledMarker = ''; mark.textContent = '◷ '; mark.setAttribute('aria-label','Scheduled messages'); mark.style.color = matches.some(j=>['missed','failed','unknown'].includes(j.state)) ? '#f4a897' : 'var(--secondary, #8696a0)'; titleNode.before(mark); }
     }

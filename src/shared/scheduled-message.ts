@@ -9,8 +9,9 @@ export const scheduleDestinationSchema = z.object({
 }).strict();
 export const scheduledFileSchema = z.object({
   id: z.string().uuid(), hash: z.string().regex(/^[a-f0-9]{64}$/), name: z.string().min(1).max(255),
-  mime: z.string().min(1).max(150), size: z.number().int().min(1).max(SCHEDULE_FILE_MAX), kind: z.enum(['image', 'video', 'document'])
-}).strict();
+  mime: z.string().min(1).max(150), size: z.number().int().min(1).max(SCHEDULE_FILE_MAX), kind: z.enum(['image', 'video', 'audio', 'voice', 'document']),
+  duration: z.number().min(1).max(900).optional(), waveform: z.array(z.number().int().min(0).max(100)).length(64).optional()
+}).strict().refine(f => f.kind !== 'voice' || f.mime === 'audio/ogg; codecs=opus' && f.duration !== undefined && f.waveform !== undefined, 'Invalid voice recording');
 export const scheduledJobSchema = z.object({
   id: z.string().uuid(), route: z.literal('local'), destination: scheduleDestinationSchema,
   text: z.string().max(8000), file: scheduledFileSchema.optional(), due: z.number().int().nonnegative().safe(),
@@ -18,14 +19,14 @@ export const scheduledJobSchema = z.object({
   attemptedAt: z.number().int().nonnegative().safe().optional(), attemptId: z.string().uuid().optional(),
   sentAt: z.number().int().nonnegative().safe().optional(), reason: z.string().max(200).optional(),
   fingerprint: z.string().min(1).max(200), waitUntil: z.number().int().nonnegative().safe().optional()
-}).strict().refine(j => Boolean(j.text.trim() || j.file), 'A message or file is required.').refine(j => j.state !== 'attempting' || Boolean(j.attemptId && j.attemptedAt !== undefined), 'An attempt must have a durable identity.');
+}).strict().refine(j => Boolean(j.text.trim() || j.file), 'A message or file is required.').refine(j => j.file?.kind !== 'voice' || !j.text.trim(), 'Voice messages have no caption.').refine(j => j.state !== 'attempting' || Boolean(j.attemptId && j.attemptedAt !== undefined), 'An attempt must have a durable identity.');
 export type ScheduledJob = z.infer<typeof scheduledJobSchema>;
 export type ScheduledFile = z.infer<typeof scheduledFileSchema>;
 export type ScheduleDestination = z.infer<typeof scheduleDestinationSchema>;
 export const scheduleResultSchema = z.object({ outcome: z.enum(['confirmed', 'not-sent', 'unknown']), code: z.string().max(200), fatal: z.boolean().optional() }).strict();
 export type ScheduleResult = z.infer<typeof scheduleResultSchema>;
-export type ScheduleEditor = { nonce: string; destination: ScheduleDestination; fingerprint: string; text: string; file?: ScheduledFile; due?: number; jobId?: string };
-export type ScheduleRuntime = { chatWid?: string; connected?: boolean; startAtLogin?: boolean; editor?: ScheduleEditor; countdown?: { id: string; title: string; until: number }; sending?: { title: string; image?: string }; notice?: { id: string; text: string; until: number }; disabledReason?: string };
+export type ScheduleEditor = { nonce: string; destination: ScheduleDestination; fingerprint: string; text: string; file?: ScheduledFile; due?: number; jobId?: string; voice?: { id: string; recording: boolean; duration: number; waveform: number[]; revision: number } };
+export type ScheduleRuntime = { chatWid?: string; connected?: boolean; startAtLogin?: boolean; editor?: ScheduleEditor; countdown?: { id: string; title: string; until: number }; sending?: { title: string; image?: string }; notice?: { id: string; text: string; until: number }; disabledReason?: string; voiceInput?: string; voiceDrafts?: { wid: string; title: string; duration: number }[] };
 export function scheduleTimeError(due: number, now = Date.now()) {
   return !Number.isFinite(due) || due < now + SCHEDULE_MIN || due > now + SCHEDULE_MAX ? 'Pick a time between 10 minutes and 14 days from now.' : '';
 }
