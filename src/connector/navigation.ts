@@ -28,6 +28,7 @@ export class Navigation {
   private holdTimer?: ReturnType<typeof setTimeout>;
   private gesture?: { pointerId: number; button: HTMLElement; swallowed: boolean };
   private lastGeometry = '';
+  private nativeChanged=()=>{if(this.scheduledEnabled)this.emit({type:'nativeScheduledChanged'});};
   constructor(private doc: Document, private emit: (event: RemoteEvent) => void) {
     this.host = doc.createElement('div'); this.host.id = 'companion-navigation';
     this.host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483645';
@@ -43,6 +44,7 @@ export class Navigation {
       (key === 'chat' ? chatRoot : railRoot).append(b); if (key !== 'chat') b.className = 'rail'; return b;
     };
     this.buttons = { scheduled: button('scheduled', 'Scheduled messages'), settings: button('settings', 'Settings'), stickers: button('stickers', 'Sticker library'), chat: button('chat', 'Chat AI settings') };
+    doc.addEventListener('companion-native-scheduled-changed',this.nativeChanged);
     this.schedulePill = doc.createElement('button'); this.schedulePill.className = 'schedule-pill'; this.schedulePill.style.cssText = 'position:fixed;width:auto;height:30px;padding:4px 12px;border-radius:16px;background:var(--active);color:var(--green);font:12px system-ui;pointer-events:auto'; this.schedulePill.hidden = true;
     this.schedulePill.addEventListener('click', e => { if (e.isTrusted) this.emit({ type: 'navigate', panel: 'scheduled-chat' }); }); railRoot.append(this.schedulePill);
     this.scheduleMenu = doc.createElement('button'); this.scheduleMenu.textContent = 'Schedule message'; this.scheduleMenu.hidden = true; this.scheduleMenu.setAttribute('role','menuitem'); this.scheduleMenu.style.cssText = 'position:fixed;width:auto;border-radius:10px;padding:10px 18px;background:var(--active);color:var(--green);font:14px system-ui;pointer-events:auto';
@@ -143,5 +145,5 @@ export class Navigation {
     if (geometry !== this.lastGeometry) { this.lastGeometry = geometry; this.emit({ type: 'chrome', rail, listWidth, theme: dark ? 'dark' : 'light' }); }
   }
   contains(event: Event) { return event.composedPath().includes(this.host) || event.composedPath().includes(this.chatHost); }
-  stop() { this.doc.removeEventListener('pointerdown', this.nativeNavigation, true); for (const type of ['contextmenu','keydown','pointerdown','pointerup','pointercancel','click']) this.doc.removeEventListener(type,this.scheduleEntry,true); clearTimeout(this.holdTimer); this.host.remove(); this.chatHost.remove(); }
+  stop() { this.doc.removeEventListener('companion-native-scheduled-changed',this.nativeChanged); this.doc.removeEventListener('pointerdown', this.nativeNavigation, true); for (const type of ['contextmenu','keydown','pointerdown','pointerup','pointercancel','click']) this.doc.removeEventListener(type,this.scheduleEntry,true); clearTimeout(this.holdTimer); this.host.remove(); this.chatHost.remove(); }
 }

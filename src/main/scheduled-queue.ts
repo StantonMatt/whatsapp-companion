@@ -8,7 +8,7 @@ type QueueHost = {
   send(job: ScheduledJob): Promise<ScheduleResult>; publish(): void; removeFile(job: ScheduledJob): void;
   missed?(count: number): void;
 };
-const waiting = (j: ScheduledJob) => ['pending', 'waiting-whatsapp', 'waiting-draft'].includes(j.state);
+const waiting = (j: ScheduledJob) => j.route === 'local' && ['pending', 'waiting-whatsapp', 'waiting-draft'].includes(j.state);
 // One durable queue and one wall-clock timer. A route is injected so native
 // scheduling can be implemented separately without changing local crash safety.
 export class ScheduledQueue {
@@ -22,7 +22,7 @@ export class ScheduledQueue {
   constructor(private host: QueueHost) {}
   start() {
     if (this.host.read().scheduled.some(j => j.state === 'attempting' || j.state === 'sent' && (j.sentAt ?? 0) < Date.now() - 7 * 86400_000)) this.host.update(s => {
-      for (const j of s.scheduled) if (j.state === 'attempting') { j.state = 'unknown'; j.reason = 'Not confirmed · check the chat first'; }
+      for (const j of s.scheduled) if (j.route === 'local' && j.state === 'attempting') { j.state = 'unknown'; j.reason = 'Not confirmed · check the chat first'; }
       s.scheduled = s.scheduled.filter(j => j.state !== 'sent' || (j.sentAt ?? 0) >= Date.now() - 7 * 86400_000);
     });
     this.wake();
@@ -44,14 +44,20 @@ export class ScheduledQueue {
     finally { this.host.publish(); }
   }
   hold(id: string, value: boolean) { if (value) this.held.add(id); else this.held.delete(id); this.wake(); }
-  save(job: ScheduledJob, editing = false, sendNow = false) {
+  validateSave(job: ScheduledJob, editing = false, sendNow = false, replacingNativeId?:string) {
+    if (job.route !== 'local') throw new Error('Native items cannot enter the local sender.');
     if (!this.enabled()) throw new Error('Turn on scheduled messages first.');
     const error = sendNow && editing ? '' : scheduleTimeError(job.due); if (error) throw new Error(error);
+    const scheduled=this.host.read().scheduled.filter(j=>j.id!==replacingNativeId||j.route!=='native');
+    const index=scheduled.findIndex(j=>j.id===job.id);
+    if (editing && (index < 0 || scheduled[index].state === 'attempting')) throw new Error('This scheduled message changed.');
+    if (!editing && (index >= 0 || scheduled.length >= 200 || scheduled.filter(j => waiting(j) && j.destination.wid === job.destination.wid).length >= 30)) throw new Error('The scheduled message queue is full.');
+  }
+  save(job: ScheduledJob, editing = false, sendNow = false) {
+    this.validateSave(job,editing,sendNow);
     if (sendNow) job = { ...job, due: Date.now() };
     this.host.update(s => {
       const index = s.scheduled.findIndex(j => j.id === job.id);
-      if (editing && (index < 0 || s.scheduled[index].state === 'attempting')) throw new Error('This scheduled message changed.');
-      if (!editing && (index >= 0 || s.scheduled.length >= 200 || s.scheduled.filter(j => waiting(j) && j.destination.wid === job.destination.wid).length >= 30)) throw new Error('The scheduled message queue is full.');
       if (editing) s.scheduled[index] = job; else s.scheduled.push(job);
     });
     this.retryAfter.delete(job.id);
@@ -67,7 +73,7 @@ export class ScheduledQueue {
   }
   sendNow(id: string) {
     if (!this.enabled()) throw new Error('Turn on scheduled messages first.');
-    this.patch(id, j => { if (['attempting', 'sent'].includes(j.state)) throw new Error('This message cannot be sent again.'); j.state = 'pending'; j.due = Date.now(); delete j.waitUntil; delete j.reason; });
+    this.patch(id, j => { if (j.route !== 'local' || ['attempting', 'sent'].includes(j.state)) throw new Error('This message cannot be sent again.'); j.state = 'pending'; j.due = Date.now(); delete j.waitUntil; delete j.reason; });
     this.held.delete(id); this.retryAfter.delete(id); this.wake();
   }
   postpone() {

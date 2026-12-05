@@ -222,6 +222,35 @@ directModules.WAWebPrepRawMedia={prepRawMedia(file,options){return {waitForPrep:
 directModules.WAWebABProps={getABPropConfigValue:()=>false};
 directModules.WAWebSendScheduledMsgAction={sendScheduledTextMsgToChat:({chat,scheduledTimestampS,text})=>{},sendScheduledMediaMsgToChat:({chat,medias,opts,scheduledTimestampS})=>{}};
 directModules.WAWebIsScheduledMessagesAvailableForChat={isScheduledMessagesAvailableForChat:()=>false,isScheduledMediaAvailableForChat:()=>false};
+
+// Native scheduler fixture: disabled by default so the local-queue scenarios
+// remain unchanged. Enabling this flag represents account rollout, never an
+// override used against a real WhatsApp module.
+window.fixtureNativeEnabled=false;window.fixtureNativeItems=[];window.fixtureNativeDelivered=new Map();
+const nativeEvents=new Map();
+directModules.WAWebCmd.Cmd.on=(name,handler)=>{if(!nativeEvents.has(name))nativeEvents.set(name,new Set());nativeEvents.get(name).add(handler);};
+directModules.WAWebCmd.Cmd.off=(name,handler)=>nativeEvents.get(name)?.delete(handler);
+const nativeEmit=(name,value)=>{for(const handler of nativeEvents.get(name)??[])handler(value);};
+directModules.WAWebScheduledMessagesGatingUtils={isScheduledMessagesSenderEnabled:()=>window.fixtureNativeEnabled,getScheduledMessagesMinDurationSeconds:()=>600,getScheduledMessagesMaxDurationSeconds:()=>1209600};
+directModules.WAWebIsScheduledMessagesAvailableForChat={isScheduledMessagesAvailableForChat:()=>window.fixtureNativeEnabled&&!window.fixtureNativeUnsupportedChat,isScheduledMediaAvailableForChat:()=>window.fixtureNativeEnabled&&!window.fixtureNativeUnsupportedMedia};
+directModules.WAWebIsScheduledTimeValid={default:(timestamp,now)=>timestamp-Math.floor(now/60)*60>=600&&timestamp-now<=1209600};
+directModules.WAWebNetworkStatus={get online(){return window.fixtureNativeConnected!==false;}};
+directModules.WAWebSocketModel={Socket:{get state(){return window.fixtureNativeConnected===false?'DISCONNECTED':'CONNECTED';}}};
+directModules.WAWebWidToJid={widToChatJid:id=>id.toString()};
+directModules.WAWebSchemaScheduledMsgRevealKey={getScheduledMsgRevealKeyTable:()=>({all:async()=>window.fixtureNativeItems.map(x=>({...x,revealKey:'SECRET_MUST_NOT_CROSS_IPC',encPayload:'SECRET_MUST_NOT_CROSS_IPC'}))})};
+directModules.WAWebScheduledMsgStore={getScheduledMsgDataForChat:async id=>window.fixtureNativeItems.filter(x=>x.chatId===id).map(({msgId,status,scheduledTimestampS,type,text})=>({msgId,status,scheduledTimestampS,isLocalOnly:status==='FAILED',msgData:{id:'scheduled-drawer-'+msgId,type,body:type==='chat'?text:'thumbnail-base64',caption:type==='chat'?undefined:text}})),getScheduledMessageCount:async id=>window.fixtureNativeItems.filter(x=>x.chatId===id&&x.status==='PENDING').length};
+const nativeSchedule=async(chat,text,type,scheduledTimestampS,onScheduled)=>{
+ if(window.fixtureNativeDelay)await new Promise(r=>setTimeout(r,window.fixtureNativeDelay));
+ if(window.fixtureNativeReject)return false;
+ const key=new FixtureMsgKey({to:chat.id,id:'native'+(++sequence)}),msgId=key.toString();
+ window.fixtureNativeItems.push({msgId,chatId:chat.id.toString(),status:'PENDING',scheduledTimestampS,type,text});
+ onScheduled?.(key);nativeEmit('scheduled_msg_changed_from_bridge',chat.id.toString());return true;
+};
+directModules.WAWebSendScheduledMsgAction={sendScheduledTextMsgToChat:({chat,text,scheduledTimestampS,onScheduled})=>nativeSchedule(chat,text,'chat',scheduledTimestampS,onScheduled),async sendScheduledMediaMsgToChat({chat,medias,scheduledTimestampS}){await nativeSchedule(chat,medias[0].media.caption,medias[0].media.type,scheduledTimestampS);}};
+directModules.WAWebAttachMediaCollection=class {async processAttachmentsForChat(files){const file=files[0].file;this.models=[{id:'fixture-media',type:file.type.split('/')[0],state:'ready',mimetype:file.type,sendToChat(){}}];}getModelsArray(){return this.models;}releaseAttachMediaResources(){}delete(){}};
+directModules.WAWebUnscheduleMsgAction={async unscheduleMsgAction(id,msgId){if(window.fixtureNativeCancelReject)throw Error('fixture cancellation rejection');window.fixtureNativeItems=window.fixtureNativeItems.filter(x=>x.msgId!==msgId||x.chatId!==id);nativeEmit('scheduled_msg_revealed_from_bridge',msgId);}};
+directModules.WAWebCollections.Msg.get=key=>window.fixtureNativeDelivered.get(key?.toString());
+window.fixtureNativeDeliver=msgId=>{const item=window.fixtureNativeItems.find(x=>x.msgId===msgId);if(!item)return;const id={toString:()=>item.msgId,fromMe:true,remote:directWid(item.chatId)};window.fixtureNativeDelivered.set(msgId,{id,to:directWid(item.chatId),ack:1,body:item.text});window.fixtureNativeItems=window.fixtureNativeItems.filter(x=>x.msgId!==msgId);nativeEmit('scheduled_msg_revealed_from_bridge',msgId);};
 window.require=name=>{if(window.fixtureDirectModulesMissing)throw new Error('fixture modules missing');if(window.fixtureDirectShapeMismatch)return {};if(!(name in directModules))throw new Error('fixture unknown module');return directModules[name];};
 
 // Startup fixture variants never connect to WhatsApp. Detach the shell entirely

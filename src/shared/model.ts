@@ -193,10 +193,10 @@ export const actionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('scheduleVoiceInput'), device: z.string().max(500) }).strict(),
   z.object({ type: z.literal('scheduleVoice'), operation: z.enum(['start','pause','delete']) }).strict(),
   z.object({ type: z.literal('scheduleOpen'), voice: z.boolean().optional(), id: z.string().uuid().optional() }).strict(),
-  z.object({ type: z.literal('scheduleSave'), sendNow: z.boolean().optional(), nonce: z.string().uuid(), text: z.string().max(8000), due: z.number().int().nonnegative().safe() }).strict(),
+  z.object({ type: z.literal('scheduleSave'), retryNative:z.boolean().optional(), sendNow: z.boolean().optional(), nonce: z.string().uuid(), text: z.string().max(8000), due: z.number().int().nonnegative().safe() }).strict(),
   z.object({ type: z.literal('scheduleClose'), text: z.string().max(8000).optional(), due: z.number().optional(), discard: z.boolean().optional() }).strict(),
   z.object({ type: z.literal('scheduleFile'), remove: z.boolean().optional() }).strict(),
-  z.object({ type: z.literal('scheduleJob'), id: z.string().uuid(), operation: z.enum(['discard', 'send', 'open', 'text-only', 'undo', 'copy', 'save-recording']) }).strict(),
+  z.object({ type: z.literal('scheduleJob'), id: z.string().uuid(), operation: z.enum(['discard', 'send', 'open', 'text-only', 'undo', 'copy', 'save-recording', 'retry', 'companion']) }).strict(),
   z.object({ type: z.literal('scheduleNotNow') }).strict(),
   z.object({ type: z.literal('scheduleClear') }).strict(),
   z.object({ type: z.literal('preferences'), scope: scopeSchema, patch: preferencesPatchSchema }).strict()

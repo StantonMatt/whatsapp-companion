@@ -286,7 +286,7 @@ async function start() {
   const syncChrome = () => {
     if (closing || remote.webContents.isDestroyed() || controls.webContents.isDestroyed()) return;
     const bounds = shieldPanel ?? controls.getBounds(), zoom = remote.webContents.getZoomFactor();
-    chromeSync.next({ type: 'chrome', panel, pending: pendingChrome, aiFeatures: store.state.global.aiFeatures, scheduledEnabled: scheduler?.queue.enabled() ?? store.state.global.scheduledSend, scheduled: store.state.scheduled.map(j => ({ wid: j.destination.wid, title: j.destination.title, due: j.due, state: j.state })), scheduledWid: scheduler?.chatWid, voiceDrafts:scheduler?.runtime.voiceDrafts,
+    chromeSync.next({ type: 'chrome', panel, pending: pendingChrome, aiFeatures: store.state.global.aiFeatures, scheduledEnabled: scheduler?.queue.enabled() ?? store.state.global.scheduledSend, scheduled: (scheduler?.jobs ?? store.state.scheduled).map(j => ({ wid: j.destination.wid, title: j.destination.title, due: j.due, state: j.state })), scheduledWid: scheduler?.chatWid, voiceDrafts:scheduler?.runtime.voiceDrafts,
       panelBounds: panel ? { left: bounds.x / zoom, right: (bounds.x + bounds.width) / zoom } : null });
   };
   let initialBoundsLogged = false;
@@ -302,7 +302,7 @@ async function start() {
     const controlsX = shieldPanel?.x ?? (panel === 'chat' || schedulingRight ? width - panelWidth : rail);
     controls.setBounds(shieldExpanded ? { x: controlsX, y: 0, width: width - controlsX, height } : { x: controlsX, y: 0, width: panelWidth, height });
     if (scheduler?.queue.runtime.sending) controls.setBounds({ x: 0, y: 0, width, height });
-    else if (panel === 'schedule-compose' && !scheduler?.queue.runtime.editor?.jobId) controls.setBounds({ x: width - panelWidth - 16, y: Math.max(0, height - (scheduler?.queue.runtime.editor?.file ? 630 : 550)), width: panelWidth, height: Math.min(scheduler?.queue.runtime.editor?.file ? 540 : 460, height - 80) });
+    else if (panel === 'schedule-compose' && !scheduler?.queue.runtime.editor?.jobId) controls.setBounds({ x: width - panelWidth - 16, y: Math.max(0, height - (scheduler?.queue.runtime.editor?.file ? 720 : 670)), width: panelWidth, height: Math.min(scheduler?.queue.runtime.editor?.file ? 640 : 570, height - 80) });
     else if (!panel && (scheduler?.queue.runtime.countdown || scheduler?.queue.runtime.notice)) controls.setBounds({ x: Math.max(rail, width - 560), y: height - 100, width: Math.min(544, width - rail), height: 80 });
     controls.setVisible(panel !== null || shieldPanel !== null || Boolean(scheduler?.queue.runtime.sending || scheduler?.queue.runtime.countdown || scheduler?.queue.runtime.notice));
     syncChrome();
@@ -438,7 +438,7 @@ async function start() {
     return operation;
   };
   scheduler = new ScheduledController({ store, directory: app.getPath('userData'), win,
-    execute: executeSchedule, startAtLogin: () => startAtLogin, snapshot: () => assistant.snapshot, ready: () => connectorReady && lastBoot?.phase === 'shell' && !accountSafety,
+    execute: executeSchedule, startAtLogin: () => startAtLogin, loggedOut:()=>lastBoot?.phase==='login'||accountSafety==='logged-out', snapshot: () => assistant.snapshot, ready: () => connectorReady && lastBoot?.phase === 'shell' && !accountSafety,
     blocked: () => Boolean(accountSafety), busy: () => Boolean(makerInputOwner || stickerTransfer.send && ['finding','preparing','sending'].includes(stickerTransfer.send.state)),
     publish, layout, beforeSend: async () => {
       assistant.activity();
@@ -454,13 +454,16 @@ async function start() {
     }, panel: () => panel, open: next => openPanel(next, true),
     draft: async (expected, text, destination, fingerprint) => {
       if (closing || remote.webContents.isDestroyed() || (fixture ? remote.webContents.getURL() !== remoteURL : new URL(remote.webContents.getURL()).origin !== 'https://web.whatsapp.com')) throw new Error('Remote page changed');
+      // Lexical's execCommand requires this WebContents to own focus. Native
+      // handoffs await draft clearing before closing the trusted popover.
+      remote.webContents.focus();
       const result = await executeSchedule(scheduledScript({ phase: 'draft', nonce: randomUUID(), deadline: Date.now() + 3000, destination, fingerprint, expected, text }));
       if (!(result && typeof result === 'object' && 'code' in result && result.code === 'draft-updated')) throw new Error('The draft changed');
     }
   });
   controls.webContents.session.protocol.handle(SCHEDULE_SCHEME, request => {
     const id = new URL(request.url).pathname.slice(1), editorFile = scheduler?.queue.runtime.editor?.file;
-    const file = editorFile?.id === id ? editorFile : store.state.scheduled.find(j => j.file?.id === id && j.state !== 'sent')?.file;
+    const file = editorFile?.id === id ? editorFile : scheduler?.jobs.find(j => j.file?.id === id && j.state !== 'sent')?.file;
     return scheduler!.files.response(request, 'null', file);
   });
   remoteSession.protocol.handle(SCHEDULE_SCHEME, request => scheduler!.files.response(request, fixture ? 'null' : 'https://web.whatsapp.com'));
@@ -590,6 +593,7 @@ async function start() {
       assistant.message = 'Chat settings need recognizable messages. Wait for this conversation to load.';
       sendRemote({ type: 'notice', text: assistant.message }); publish(); return;
     }
+    if (panel === 'schedule-compose' && next !== 'schedule-compose' && scheduler?.queue.runtime.editor?.busy) return;
     if (panel === 'schedule-compose' && next !== 'schedule-compose') scheduler?.closeEditor();
     panel = next; panelChat = next === 'chat' ? assistant.snapshot.settingsId! : null;
     clearTimeout(locateRequest?.timer); locateRequest = undefined; stickerLocation = null;
@@ -998,6 +1002,7 @@ async function start() {
             if (revoked) publish();
           } break;
         }
+        case 'nativeScheduledChanged': { if(z.object({type:z.literal('nativeScheduledChanged')}).strict().safeParse(raw).success&&scheduler?.queue.enabled())void scheduler.native.refresh(scheduler.queue.runtime.editor?.destination); break; }
         case 'navigate': {
           const v = z.object({ type: z.literal('navigate'), panel: panelSchema, voice:z.boolean().optional() }).strict().safeParse(raw);
           if (v.success) { if (v.data.panel === 'schedule-compose') void scheduler?.openEditor(undefined,v.data.voice).catch(() => { assistant.message = 'Couldn’t open scheduling for this chat.'; publish(); }); else openPanel(v.data.panel === panel ? null : v.data.panel); } break;

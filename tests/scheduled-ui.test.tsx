@@ -2,7 +2,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { ScheduleEditor } from '../src/ui/scheduled';
+import { ScheduleEditor, ScheduledSetting, ScheduledList } from '../src/ui/scheduled';
 import { actionSchema, initialState, type Status, type Action }  from '../src/shared/model';
 let root: Root, host: HTMLDivElement;
 const send = vi.fn<(action:Action,inline?:unknown)=>Promise<boolean>>(async()=>true);
@@ -38,4 +38,34 @@ test('time-only changes still require discard confirmation after main mirrors th
 test('an untouched saved schedule does not prompt just because its timestamp contains seconds',()=>{
  const s=status();s.schedule!.editor!.jobId='550e8400-e29b-41d4-a716-446655440001';s.schedule!.editor!.due=Date.UTC(2026,11,10,15,42,23,456);draw(s);
  act(()=>button('Cancel').click());expect(send).toHaveBeenLastCalledWith(expect.objectContaining({type:'scheduleClose'}));expect(host.textContent).not.toContain('Discard changes?');
+});
+
+test('native route previews recompute for content and offline status; saved native editor has no Send now',()=>{
+ const s=status();s.schedule!.nativeAvailability={account:true,healthy:true,chat:true,media:true,connected:true,count:0,min:600,max:1209600};draw(s);expect(host.textContent).toContain('Sent by WhatsApp · your computer can be off');
+ s.schedule!.nativeAvailability.connected=false;draw(s);expect(host.textContent).toContain('WhatsApp isn’t connected.');expect(host.textContent).toContain('Sent by Companion · keep it running');
+ s.schedule!.nativeAvailability.connected=true;s.schedule!.editor!.native=true;s.schedule!.editor!.jobId='550e8400-e29b-41d4-a716-446655440001';draw(s);expect(button('Send now')).toBeUndefined();
+});
+test('native busy disables fields, close and Escape until the handoff completes',()=>{
+ const s=status();s.schedule!.editor!.busy=true;draw(s);expect(button('Close').disabled).toBe(true);expect(host.querySelector('textarea')!.matches(':disabled')).toBe(true);expect(host.textContent).toContain('Scheduling…');
+ act(()=>document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})));expect(send).not.toHaveBeenCalled();
+});
+test('native refusal is explicit, with Companion primary and conditional Try again',()=>{
+ const s=status();s.schedule!.editor!.nativeError='WhatsApp didn’t accept it.';s.schedule!.editor!.nativeRefused=true;s.schedule!.editor!.nativeRetry=true;draw(s);expect(host.textContent).toContain('WhatsApp couldn’t schedule it');expect(button('Schedule with Companion')).toBeDefined();expect(button('Try again')).toBeDefined();
+ s.schedule!.editor!.nativeRetry=false;draw(s);expect(button('Try again')).toBeUndefined();
+});
+
+test('retrying a refused item without a native copy does not subtract a WhatsApp slot',()=>{
+ const s=status(),id='550e8400-e29b-41d4-a716-446655440001';s.schedule!.nativeAvailability={account:true,healthy:true,chat:true,media:true,connected:true,count:30,min:600,max:1209600};s.schedule!.editor!.jobId=id;s.schedule!.editor!.native=true;s.schedule!.editor!.nativeRefused=false;
+ s.schedule!.nativeJobs=[{id,route:'native',state:'failed',destination:s.schedule!.editor!.destination,text:'Original',due:Date.now()+3600000,createdAt:Date.now(),fingerprint:'scheduled-local-v1|1.2.3',native:{nonce:id,baseline:[],settled:true}}];
+ draw(s);expect(host.textContent).toContain('Sent by Companion · keep it running');expect(host.textContent).toContain('This chat has 30 messages scheduled in WhatsApp.');
+ s.schedule!.nativeJobs[0]={...s.schedule!.nativeJobs[0],state:'pending',nativeKind:'text',native:{nonce:id,baseline:[],settled:true,msgId:'confirmed-native'}};draw(s);expect(host.textContent).toContain('Sent by WhatsApp · your computer can be off');
+});
+test('turn-off confirmation counts only accepted native schedules, excluding refused and uncertain intents',()=>{
+ const s=status(),base={id:'550e8400-e29b-41d4-a716-446655440001',route:'native' as const,destination:s.schedule!.editor!.destination,text:'Original',due:Date.now()+3600000,createdAt:Date.now(),fingerprint:'scheduled-local-v1|1.2.3'};
+ s.schedule!.nativeJobs=[{...base,state:'pending',native:{nonce:base.id,baseline:[],settled:true,msgId:'accepted'}},{...base,id:'550e8400-e29b-41d4-a716-446655440002',state:'failed',native:{nonce:base.id,baseline:[],settled:true}},{...base,id:'550e8400-e29b-41d4-a716-446655440003',state:'waiting-whatsapp',native:{nonce:base.id,baseline:[],msgId:'uncertain'}}];
+ act(()=>root.render(<ScheduledSetting status={s} act={send}/>));act(()=>host.querySelector<HTMLInputElement>('input')!.click());expect(host.textContent).toContain('1 scheduled in WhatsApp will still be sent;');expect(host.textContent).not.toContain('3 scheduled in WhatsApp');
+});
+test('offline native recovery buttons prioritize the connection tooltip',()=>{
+ const s=status();s.panel='scheduled';s.schedule!.connected=false;s.schedule!.nativeJobs=[{id:'550e8400-e29b-41d4-a716-446655440001',route:'native',state:'failed',destination:s.schedule!.editor!.destination,text:'Failed native',due:Date.now()+3600000,createdAt:Date.now(),fingerprint:'scheduled-local-v1|1.2.3',editable:false}];
+ act(()=>root.render(<ScheduledList status={s} act={send}/>));for(const label of ['Try again','Schedule with Companion']){expect(button(label).disabled).toBe(true);expect(button(label).title).toBe('Needs WhatsApp connected');}
 });
