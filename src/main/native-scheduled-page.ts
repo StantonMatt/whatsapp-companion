@@ -3,7 +3,7 @@ import { scheduleDestinationSchema, scheduledFileSchema } from '../shared/schedu
 const identity = { nonce:z.string().uuid(), deadline:z.number().finite(), connected:z.boolean() };
 const target = { destination:scheduleDestinationSchema, fingerprint:z.string().max(200) };
 export const nativeArgumentsSchema = z.discriminatedUnion('phase',[
-  z.object({...identity,phase:z.literal('snapshot'),destination:scheduleDestinationSchema.optional(),receipts:z.array(z.string().uuid()).max(200),watched:z.array(z.object({msgId:z.string().max(300),wid:z.string().max(100)}).strict()).max(1000),enabled:z.boolean()}).strict(),
+  z.object({...identity,phase:z.literal('snapshot'),destination:scheduleDestinationSchema.optional(),receipts:z.array(z.string().uuid()).max(200),cancelling:z.array(z.string().min(1).max(300)).max(200).default([]),watched:z.array(z.object({msgId:z.string().max(300),wid:z.string().max(100)}).strict()).max(1000),enabled:z.boolean()}).strict(),
   z.object({...identity,...target,phase:z.literal('schedule'),text:z.string().max(8000),due:z.number().int().nonnegative().safe(),file:scheduledFileSchema.optional(),url:z.string().max(300).optional()}).strict(),
   z.object({...identity,...target,phase:z.literal('cancel'),msgId:z.string().min(1).max(300)}).strict()
 ]);
@@ -59,9 +59,13 @@ export async function nativeScheduledMain(args: NativeArguments) {
       if(args.enabled&&!page.__companionNativeObserver){const hint=()=>document.dispatchEvent(new Event('companion-native-scheduled-changed'));Cmd.on('scheduled_msg_changed_from_bridge',hint);Cmd.on('scheduled_msg_revealed_from_bridge',hint);page.__companionNativeObserver={cmd:Cmd,hint};}
       const receipts:Record<string,{done:boolean;accepted?:boolean;msgId?:string;invoked:boolean}>={};
       for(const nonce of args.receipts){const r=page.__companionNativeReceipts?.[nonce];if(r)receipts[nonce]={done:r.done,invoked:r.invoked,...(typeof r.accepted==='boolean'?{accepted:r.accepted}:{}),...(typeof r.msgId==='string'?{msgId:r.msgId}:{})};}
-      if(!args.enabled)return {availability,fingerprint:`scheduled-local-v1|${page.Debug.VERSION}`,loggedOut:false,items:[],delivered:[],receipts};
+      if(!args.enabled)return {availability,fingerprint:`scheduled-local-v1|${page.Debug.VERSION}`,loggedOut:false,items:[],delivered:[],receipts,presence:{}};
       // Never serialize the raw reveal-key table. Extract chat IDs in memory.
       const rows:any[]=await wait(table.getScheduledMsgRevealKeyTable().all());
+      // Real reveal-key rows carry the original msgId. Presence must not depend
+      // on loaded Chat models or decryptable display data; export only booleans.
+      if(args.cancelling.length&&rows.some(r=>typeof r?.msgId!=='string'||!r.msgId||r.msgId.length>300))throw Error('shape');
+      const presence=Object.fromEntries(args.cancelling.map(msgId=>[msgId,rows.some(r=>r.msgId===msgId)]));
       const ids=[...new Set(rows.filter(r=>(r.status==='PENDING'||r.status==='FAILED')&&r.scheduledTimestampS>0&&r.isAssociationChild!==true).map(r=>r.chatId))];
       const items:any[]=[];
       for(const id of ids){
@@ -81,7 +85,7 @@ export async function nativeScheduledMain(args: NativeArguments) {
         // Synthetic drawer models and reveal/removal alone cannot prove delivery.
         if(model?.id?.toString()===watched.msgId&&model.id.fromMe===true&&model.id.remote?.toString()===watched.wid&&model.to?.toString()===watched.wid&&model.ack>=1&&model.isScheduledMsg!==true)delivered.push(watched.msgId);
       }
-      return {availability,fingerprint:`scheduled-local-v1|${page.Debug.VERSION}`,loggedOut:false,items,delivered,receipts};
+      return {availability,fingerprint:`scheduled-local-v1|${page.Debug.VERSION}`,loggedOut:false,items,delivered,receipts,presence};
     }
     if(args.fingerprint!==`scheduled-local-v1|${page.Debug.VERSION}`)throw Error('shape');
     if(!availability.connected)throw Error('offline');
@@ -125,7 +129,7 @@ export async function nativeScheduledMain(args: NativeArguments) {
     return {outcome:recorded.accepted===false?'refused':'waiting',invoked:true,...(recorded.msgId?{msgId:recorded.msgId}:{})};
   } catch(error) {
     if(invoked&&receipt&&!work){receipt.done=true;receipt.accepted=false;}
-    if(args.phase==='snapshot')return {availability:fallback,fingerprint:'',loggedOut:error instanceof Error&&error.message==='logged-out',items:[],delivered:[],receipts:{}};
+    if(args.phase==='snapshot')return {availability:fallback,fingerprint:'',loggedOut:error instanceof Error&&error.message==='logged-out',items:[],delivered:[],receipts:{},presence:{}};
     return {outcome:invoked?'waiting':'refused',invoked,fatal:error instanceof Error&&['account-warning','logged-out'].includes(error.message)};
   } finally {
     clearTimeout(timer);

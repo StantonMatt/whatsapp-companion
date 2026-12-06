@@ -15,6 +15,7 @@ export class NativeScheduled {
   private owned=new Map<string,ScheduledJob>();
   private ids=new Map<string,string>();
   private sent=new Map<string,NativeListJob>();
+  private cancelInFlight=new Set<string>();
   private refreshing?:Promise<void>;
   busy=false;
   constructor(private host:Host){}
@@ -41,7 +42,11 @@ export class NativeScheduled {
   }
   private async readSnapshot(destination?:ScheduleDestination){
     try{
-      const parsed=nativeSnapshotSchema.safeParse(await this.call({phase:'snapshot',destination,enabled:this.host.enabled(),receipts:this.host.read().scheduled.flatMap(j=>j.route==='native'&&j.native?[j.native.nonce]:[]),watched:[...this.known.values()].flatMap(j=>j.native?.msgId?[{msgId:j.native.msgId,wid:j.destination.wid}]:[])}));
+      const receipts=this.host.read().scheduled.flatMap(j=>j.route==='native'&&j.native?[j.native.nonce]:[]);
+      const cancelling=this.host.read().scheduled.flatMap(j=>j.route==='native'&&j.native?.cancelling&&j.native.msgId?[j.native.msgId]:[]),enabled=this.host.enabled();
+      // A snapshot begun before/during invocation cannot prove its receipt was lost.
+      const recoverable=new Set(receipts.filter(nonce=>!this.cancelInFlight.has(nonce)));
+      const parsed=nativeSnapshotSchema.safeParse(await this.call({phase:'snapshot',destination,enabled,receipts,cancelling,watched:[...this.known.values()].flatMap(j=>j.native?.msgId?[{msgId:j.native.msgId,wid:j.destination.wid}]:[])}));
       if(!parsed.success){this.availability=unavailableNative();return;}
       const snapshot=parsed.data;this.fingerprint=snapshot.fingerprint;this.availability={...snapshot.availability,connected:snapshot.availability.connected&&this.host.connected(),healthy:snapshot.availability.healthy&&!this.host.blocked()};this.loggedOut=snapshot.loggedOut;
       if(snapshot.loggedOut){this.snapshot=undefined;this.availability.connected=false;return;}
@@ -54,12 +59,15 @@ export class NativeScheduled {
       for(const job of this.host.read().scheduled.filter(j=>j.route==='native'&&j.native)){
         if(job.native!.cancelling){
           const receipt=snapshot.receipts[job.native!.nonce];
-          const present=snapshot.items.some(i=>i.msgId===job.native!.msgId);
+          const present=snapshot.presence[job.native!.msgId??''],visible=snapshot.items.some(i=>i.msgId===job.native!.msgId);
+          const lost=enabled&&!receipt&&recoverable.has(job.native!.nonce)&&!this.cancelInFlight.has(job.native!.nonce);
           if(this.sent.has(job.id))this.host.update(s=>{s.scheduled=s.scheduled.filter(j=>j.id!==job.id);});
-          else if(receipt?.done&&receipt.accepted===true&&!present){
+          else if((receipt?.done&&receipt.accepted===true||lost)&&present===false){
             if(job.native!.msgId){this.owned.delete(job.native!.msgId);this.known.delete(job.native!.msgId);}
+            // A lost receipt cannot distinguish cancellation from delivery: keep
+            // the edit neverInvoked so only an explicit Save can schedule it.
             this.host.update(s=>{s.scheduled=s.scheduled.filter(j=>j.id!==job.id);s.scheduled.push(this.recovery(job));});
-          }else if(receipt?.done&&receipt.accepted===false&&present){
+          }else if((receipt?.done&&receipt.accepted===false||lost)&&present===true&&visible){
             this.host.update(s=>{s.scheduled=s.scheduled.filter(j=>j.id!==job.id);});
           }
           continue;
@@ -148,12 +156,16 @@ export class NativeScheduled {
       // replacements. A timeout must not leave an edit with no recoverable job.
       const nonce=randomUUID();
       const restore=()=>this.host.update(s=>{s.scheduled=s.scheduled.filter(j=>j.id!==job.id);if(intent)s.scheduled.push(intent);});
-      if(retainIntent){
-        const saved=this.validateIntent(replacement);
-        this.host.update(s=>{s.scheduled=s.scheduled.filter(j=>j.id!==job.id);s.scheduled.push({...saved,id:job.id,native:{nonce,baseline:[],msgId,settled:false,cancelling:true}});});
-        if(!this.host.durable()){restore();throw Error('The schedule could not be saved durably.');}
-      }
-      const result=nativeResultSchema.parse(await this.call({phase:'cancel',nonce,destination:job.destination,fingerprint:this.fingerprint,msgId}));
+      this.cancelInFlight.add(nonce);
+      let result;
+      try{
+        if(retainIntent){
+          const saved=this.validateIntent(replacement);
+          this.host.update(s=>{s.scheduled=s.scheduled.filter(j=>j.id!==job.id);s.scheduled.push({...saved,id:job.id,native:{nonce,baseline:[],msgId,settled:false,cancelling:true}});});
+          if(!this.host.durable()){restore();throw Error('The schedule could not be saved durably.');}
+        }
+        result=nativeResultSchema.parse(await this.call({phase:'cancel',nonce,destination:job.destination,fingerprint:this.fingerprint,msgId}));
+      }finally{this.cancelInFlight.delete(nonce);}
       if(retainIntent&&!result.invoked)restore();
       await this.refresh(job.destination);
       if(this.sent.has(job.id))throw Error('WhatsApp already sent this message. Your changes weren’t saved.');

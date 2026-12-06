@@ -69,3 +69,15 @@ test('oversized native text is projected as a bounded non-editable preview',asyn
  page.fixtureNativeItems.push({msgId:'oversized-text',chatId:destination.wid,status:'PENDING',scheduledTimestampS:Math.floor(Date.now()/1000)+3600,type:'chat',text:'x'.repeat(8001)});
  const item=(await snapshot()).items[0];expect(item.text).toHaveLength(8000);expect(item.oversized).toBe(true);
 });
+test('cancellation presence uses real reveal-key row IDs even without display data and exports no records',async()=>{
+ await call(schedule());const msgId=page.fixtureNativeItems[0].msgId;
+ vi.spyOn(page.require('WAWebCollections').Chat,'get').mockReturnValue(undefined);
+ const result=await snapshot({destination:undefined,cancelling:[msgId,'missing-original']});
+ expect(result.availability.healthy).toBe(true);expect(result.items).toEqual([]);expect(result.presence).toEqual({[msgId]:true,'missing-original':false});expect(JSON.stringify(result)).not.toContain('SECRET');expect(JSON.stringify(result)).not.toContain('revealKey');
+});
+test.each(['disabled','failed read','incomplete rows'])('cancellation presence stays unknown with %s',async condition=>{
+ await call(schedule());const msgId=page.fixtureNativeItems[0].msgId;
+ if(condition==='failed read')vi.spyOn(page.require('WAWebSchemaScheduledMsgRevealKey'),'getScheduledMsgRevealKeyTable').mockReturnValue({all:async()=>{throw Error('Store unavailable');}});
+ if(condition==='incomplete rows')vi.spyOn(page.require('WAWebSchemaScheduledMsgRevealKey'),'getScheduledMsgRevealKeyTable').mockReturnValue({all:async()=>[{chatId:destination.wid,status:'PENDING',scheduledTimestampS:Date.now()/1000+3600,revealKey:'SECRET_MUST_NOT_CROSS_IPC'}]});
+ const result=await snapshot({cancelling:[msgId],enabled:condition!=='disabled'});expect(result.presence).toEqual({});expect(JSON.stringify(result)).not.toContain('SECRET');
+});

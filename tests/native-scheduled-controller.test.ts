@@ -15,12 +15,16 @@ let dom:any,page:any,controller:ScheduledController,state:State,directory:string
 let snapshot={...emptySnapshot,name:'Alex',conversationOpen:true,draft:''};
 const editor=()=>controller.runtime.editor!;
 const save=(text='Native controller text',extra={})=>controller.action({type:'scheduleSave',nonce:editor().nonce,text,due:Math.floor((Date.now()+3600000)/1000)*1000,...extra});
-beforeEach(async()=>{
+function createPage(){
  dom=new JSDOM(readFileSync('tests/fixtures/whatsapp.html','utf8'),{runScripts:'dangerously',url:'https://web.whatsapp.com/'});page=dom.window;page.fixtureNativeEnabled=true;page.document.querySelector('footer [role=textbox]').textContent='';page.HTMLElement.prototype.scrollIntoView=()=>{};page.File=NodeFile;page.Blob=Blob;Object.defineProperty(page,'crypto',{value:webcrypto});
- state=initialState();state.global.scheduledSend=true;directory=await mkdtemp(join(tmpdir(),'native-controller-'));panel=null;snapshot={...emptySnapshot,name:'Alex',conversationOpen:true,draft:''};
+}
+function createController(){
  const store={get state(){return state;},durabilityWarning:false,update(fn:(s:State)=>void){const copy=structuredClone(state);fn(copy);state=stateSchema.parse(copy);}} as Store;
  controller=new ScheduledController({store,directory,win:{isFocused:()=>false} as any,execute:script=>page.eval(script),startAtLogin:()=>false,snapshot:()=>snapshot,ready:()=>true,blocked:()=>false,busy:()=>false,publish:()=>{},layout:()=>{},beforeSend:()=>{},panel:()=>panel,open:p=>{panel=p;},draft:async(expected,text)=>{if(snapshot.draft!==expected)throw Error('draft changed');snapshot.draft=text;page.document.querySelector('footer [role=textbox]').textContent=text;}});
  page.fetch=async(url:string)=>controller.files.response(new Request(url));
+}
+beforeEach(async()=>{
+ createPage();state=initialState();state.global.scheduledSend=true;directory=await mkdtemp(join(tmpdir(),'native-controller-'));panel=null;snapshot={...emptySnapshot,name:'Alex',conversationOpen:true,draft:''};createController();
 });
 afterEach(async()=>{controller.close();dom.window.close();await rm(directory,{recursive:true,force:true});});
 test('controller chooses native text and Undo removes it before restoring text',async()=>{await controller.openEditor();await save();expect(state.scheduled).toHaveLength(0);expect(controller.jobs).toHaveLength(1);expect(controller.jobs[0].route).toBe('native');expect(controller.runtime.notice?.text).toContain('Scheduled in WhatsApp');await controller.action({type:'scheduleJob',id:controller.jobs[0].id,operation:'undo'});expect(page.fixtureNativeItems).toHaveLength(0);expect(snapshot.draft).toBe('Native controller text');});
@@ -116,6 +120,91 @@ test('late cancellation retains the edited intent and a later Save finishes exac
   expect(page.fixtureNativeItems).toHaveLength(0);expect(state.scheduled.find(j=>j.id===accepted.id)).toMatchObject({text:'Surviving edit',state:'failed',native:{neverInvoked:true}});
   await save('Surviving edit');expect(cancel).toHaveBeenCalledOnce();expect(page.fixtureNativeItems.map((i:any)=>i.text)).toEqual(['Surviving edit']);expect(state.scheduled).toHaveLength(0);expect(controller.runtime.editor).toBeUndefined();
  } finally {vi.useRealTimers();}
+});
+async function restartCancelling(removed:boolean,prepare=()=>{}){
+ await controller.openEditor();await save();const accepted=controller.jobs[0],items=structuredClone(page.fixtureNativeItems);
+ const intent=controller.native.validateIntent({...accepted,text:'Restart edit'});intent.native={nonce:randomUUID(),baseline:[],msgId:accepted.native!.msgId,settled:false,cancelling:true};
+ state=structuredClone({...state,scheduled:[intent]});controller.close();dom.window.close();createPage();page.fixtureNativeItems=removed?[]:items;prepare();createController();
+ await controller.native.refresh();return accepted;
+}
+test('restart without a cancellation receipt recovers the removed original and Save schedules the edit once',async()=>{
+ const accepted=await restartCancelling(true);
+ expect(state.scheduled).toEqual([expect.objectContaining({id:accepted.id,text:'Restart edit',state:'failed',reason:'Removed from WhatsApp. Save to finish scheduling.',native:{nonce:expect.any(String),baseline:[],settled:true,neverInvoked:true}})]);
+ await controller.native.refresh(accepted.destination);expect(page.fixtureNativeItems).toHaveLength(0);
+ await controller.openEditor(accepted.id);const schedule=vi.spyOn(page.require('WAWebSendScheduledMsgAction'),'sendScheduledTextMsgToChat');
+ await save(editor().text,{retryNative:true});expect(schedule).toHaveBeenCalledOnce();expect(page.fixtureNativeItems.map((i:any)=>i.text)).toEqual(['Restart edit']);expect(state.scheduled).toHaveLength(0);
+});
+test.each(['save','delete'])('restart without a cancellation receipt restores the scheduled original for %s',async operation=>{
+ const accepted=await restartCancelling(false);
+ expect(state.scheduled).toHaveLength(0);expect(controller.jobs).toEqual([expect.objectContaining({id:accepted.id,text:accepted.text,state:'pending',editable:true})]);
+ if(operation==='save'){await controller.openEditor(accepted.id);await save('New edit');expect(page.fixtureNativeItems.map((i:any)=>i.text)).toEqual(['New edit']);}
+ else {await controller.action({type:'scheduleJob',id:accepted.id,operation:'discard'});expect(page.fixtureNativeItems).toHaveLength(0);}
+ expect(state.scheduled).toHaveLength(0);
+});
+test.each(['unloaded chat','untitled chat','undecryptable item'])('restart preserves cancellation when the store retains an original hidden by %s',async condition=>{
+ const accepted=await restartCancelling(false,()=>{
+  const chats=page.require('WAWebCollections').Chat,get=chats.get;
+  if(condition==='unloaded chat')vi.spyOn(chats,'get').mockReturnValue(undefined);
+  if(condition==='untitled chat')vi.spyOn(chats,'get').mockImplementation((id:unknown)=>({...get(id),formattedTitle:'',name:'',contact:{name:''}}));
+  if(condition==='undecryptable item')vi.spyOn(page.require('WAWebScheduledMsgStore'),'getScheduledMsgDataForChat').mockResolvedValue([]);
+ });
+ expect(controller.native.availability.healthy).toBe(true);
+ expect(state.scheduled[0]).toMatchObject({id:accepted.id,text:'Restart edit',state:'waiting-whatsapp',native:{cancelling:true}});
+ await controller.openEditor(accepted.id);await expect(save('Unsafe local edit',{due:Date.now()+300000})).rejects.toThrow();
+ expect(state.scheduled).toEqual([expect.objectContaining({route:'native',native:expect.objectContaining({cancelling:true})})]);expect(page.fixtureNativeItems).toHaveLength(1);
+});
+test('restart preserves cancellation when an enabled store read has not occurred',async()=>{
+ const accepted=await restartCancelling(false,()=>{state.global.scheduledSend=false;});
+ expect(controller.native.availability.healthy).toBe(true);
+ expect(state.scheduled[0]).toMatchObject({id:accepted.id,state:'waiting-whatsapp',native:{cancelling:true}});expect(page.fixtureNativeItems).toHaveLength(1);
+ state.global.scheduledSend=true;await controller.native.refresh();expect(state.scheduled).toHaveLength(0);expect(controller.jobs[0]).toMatchObject({id:accepted.id,state:'pending'});
+});
+test('restart preserves cancellation when reading the native store fails',async()=>{
+ const accepted=await restartCancelling(false,()=>{vi.spyOn(page.require('WAWebSchemaScheduledMsgRevealKey'),'getScheduledMsgRevealKeyTable').mockReturnValue({all:async()=>{throw Error('Store unavailable');}});});
+ expect(controller.native.availability.healthy).toBe(false);expect(state.scheduled[0]).toMatchObject({id:accepted.id,native:{cancelling:true}});expect(page.fixtureNativeItems).toHaveLength(1);
+});
+test.each(['during cancel','after cancel returns'])('a snapshot started in flight cannot reconcile a missing receipt %s',async timing=>{
+ await controller.openEditor();await save();const accepted=controller.jobs[0];await controller.openEditor(accepted.id);
+ const host=(controller as any).host,execute=host.execute;
+ let started!:()=>void,snapshotReady!:()=>void,cancelReturned!:()=>void,finishCancel!:(result:unknown)=>void,finishSnapshot!:()=>void,released=false;
+ const cancelling=new Promise<void>(resolve=>{started=resolve;});
+ const snapshotStarted=new Promise<void>(resolve=>{snapshotReady=resolve;}),returned=new Promise<void>(resolve=>{cancelReturned=resolve;});
+ const refresh=controller.native.refresh.bind(controller.native);
+ vi.spyOn(controller.native,'refresh').mockImplementation(destination=>{if(released)cancelReturned();return refresh(destination);});
+ host.execute=(script:string)=>{if(script.includes('"phase":"cancel"')){started();return new Promise(resolve=>{finishCancel=resolve;});}return execute(script);};
+ const saving=save('In-flight edit'),failure=expect(saving).rejects.toThrow('Waiting for WhatsApp to remove it');await cancelling;
+ host.execute=(script:string)=>script.includes('"phase":"snapshot"')?execute(script).then((result:unknown)=>new Promise(resolve=>{finishSnapshot=()=>resolve(result);snapshotReady();})):execute(script);
+ const refreshing=controller.native.refresh(accepted.destination);await snapshotStarted;
+ if(timing==='after cancel returns'){released=true;finishCancel({outcome:'waiting',invoked:true});await returned;}
+ finishSnapshot();await refreshing;
+ expect(state.scheduled).toEqual([expect.objectContaining({id:accepted.id,text:'In-flight edit',native:expect.objectContaining({cancelling:true})})]);
+ host.execute=execute;
+ if(timing==='during cancel'){
+  // The page registers its pending receipt before returning the waiting result.
+  page.__companionNativeReceipts={[state.scheduled[0].native!.nonce]:{done:false,invoked:true}};finishCancel({outcome:'waiting',invoked:true});
+ }
+ await failure;
+ // The call has now returned; a later fresh page with no receipt can reconcile.
+ dom.window.close();createPage();await controller.native.refresh(accepted.destination);
+ expect(state.scheduled[0]).toMatchObject({text:'In-flight edit',native:{neverInvoked:true}});
+});
+test('a snapshot started before the cancelling intent cannot infer a lost unrequested receipt',async()=>{
+ await controller.openEditor();await save();const accepted=controller.jobs[0];await controller.openEditor(accepted.id);
+ const host=(controller as any).host,execute=host.execute,validate=controller.native.validateIntent.bind(controller.native),refresh=controller.native.refresh.bind(controller.native);
+ let validations=0,capture=false,cancelFinished=false,finishSnapshot!:()=>void,reachedRefresh!:()=>void;
+ const returned=new Promise<void>(resolve=>{reachedRefresh=resolve;});
+ vi.spyOn(controller.native,'refresh').mockImplementation(destination=>{if(cancelFinished)reachedRefresh();return refresh(destination);});
+ host.execute=(script:string)=>{
+  if(script.includes('"phase":"cancel"'))return execute(script).then((result:unknown)=>{cancelFinished=true;return result;});
+  if(capture&&script.includes('"phase":"snapshot"'))return execute(script).then((result:unknown)=>new Promise(resolve=>{finishSnapshot=()=>resolve(result);}));
+  return execute(script);
+ };
+ vi.spyOn(controller.native,'validateIntent').mockImplementation(job=>{const intent=validate(job);if(++validations===2){capture=true;void controller.native.refresh(job.destination);}return intent;});
+ const saving=save('Edit kept across stale poll'),failure=expect(saving).rejects.toThrow('Waiting for WhatsApp to remove it');
+ await returned;finishSnapshot();await failure;
+ expect(state.scheduled[0]).toMatchObject({id:accepted.id,text:'Edit kept across stale poll',native:{cancelling:true}});
+ host.execute=execute;await controller.native.refresh(accepted.destination);
+ expect(state.scheduled[0]).toMatchObject({text:'Edit kept across stale poll',native:{neverInvoked:true}});
 });
 // S4: closing the editor must not delete a file owned by a durable cancelling intent.
 test('closing after a cancellation timeout keeps the replacement attachment',async()=>{

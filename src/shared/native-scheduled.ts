@@ -23,6 +23,7 @@ export type NativeItem = z.infer<typeof nativeItemSchema>;
 export const nativeSnapshotSchema = z.object({
   availability:nativeAvailabilitySchema, fingerprint:z.string().max(200), loggedOut:z.boolean(), items:z.array(nativeItemSchema).max(1000),
   delivered:z.array(z.string().max(300)).max(1000),
+  presence:z.record(z.string().max(300),z.boolean()).default({}),
   receipts:z.record(z.string(),z.object({done:z.boolean(),accepted:z.boolean().optional(),msgId:z.string().max(300).optional(),invoked:z.boolean()}).strict())
 }).strict();
 export type NativeSnapshot = z.infer<typeof nativeSnapshotSchema>;
