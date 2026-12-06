@@ -234,6 +234,8 @@ export class ScheduledController {
               this.queue.runtime.notice={id:nativeJob.id,text:nativeJob.state==='waiting-whatsapp'?'Waiting for WhatsApp':`Scheduled in WhatsApp for ${new Date(job.due).toLocaleString()}`,until:Date.now()+5000};
               void this.host.draft(this.currentDraft,'',e.destination,e.fingerprint).catch(()=>{this.queue.runtime.notice={id:nativeJob.id,text:'Scheduled in WhatsApp. The original draft couldn’t be cleared; check the composer.',until:Date.now()+5000};this.host.publish();});this.drafts.delete(e.destination.wid);
             }
+            // Same cleanup as the local path below: an edit that drops a local attachment frees its copy now.
+            if(!this.host.store.durabilityWarning&&old?.file&&old.file.id!==e.file?.id)void this.files.remove(old.file);
             if(e.jobId)this.queue.hold(e.jobId,false);delete this.queue.runtime.editor;this.host.open(this.returnPanel);return true;
           }
           if(old?.route==='native'){e.nativeRefused=true;e.nativeIntentId=old.id;}

@@ -1,7 +1,7 @@
 import {afterEach,beforeEach,expect,test,vi} from 'vitest';
 // @ts-expect-error no jsdom typings
 import {JSDOM} from 'jsdom';
-import {readFileSync} from 'node:fs';
+import {readFileSync,readdirSync} from 'node:fs';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -32,7 +32,9 @@ test('native cancellation failure leaves editor and original intact',async()=>{a
 test('native replacement refusal closes editor into recoverable Not scheduled',async()=>{await controller.openEditor();await save();const id=controller.jobs[0].id;await controller.openEditor(id);page.fixtureNativeReject=true;await save('Rejected edit');expect(controller.runtime.editor).toBeUndefined();expect(controller.jobs).toHaveLength(1);expect(controller.jobs[0]).toMatchObject({state:'failed',text:'Rejected edit',route:'native'});expect(page.fixtureNativeItems).toHaveLength(0);});
 test('initial refusal stays inline; explicit Companion fallback leaves only a local copy',async()=>{page.fixtureNativeReject=true;await controller.openEditor();await save();expect(editor()).toMatchObject({nativeRefused:true,nativeRetry:true});expect(controller.jobs[0].state).toBe('failed');await save();expect(page.fixtureNativeItems).toHaveLength(0);expect(state.scheduled).toHaveLength(1);expect(state.scheduled[0].route).toBe('local');});
 test('one photo is native and time editing preserves its obtainable attachment',async()=>{await controller.openEditor();await controller.attach(Uint8Array.of(1,2,3),'photo.png','image/png',editor().nonce);await save('Photo caption');const first=controller.jobs[0];expect(first.file?.kind).toBe('image');await controller.openEditor(first.id);expect(editor().file).toEqual(first.file);await save('Photo caption',{due:first.due+60000});expect(page.fixtureNativeItems).toHaveLength(1);expect(controller.jobs[0].file?.id).toBe(first.file?.id);});
-test('removing a document from local schedule moves it to native on Save',async()=>{await controller.openEditor();await controller.attach(Uint8Array.of(1),'file.pdf','application/pdf',editor().nonce);await save('Caption');const first=controller.jobs[0];expect(first.route).toBe('local');await controller.openEditor(first.id);await controller.action({type:'scheduleFile',remove:true});await save('Text without document');expect(state.scheduled).toHaveLength(0);expect(page.fixtureNativeItems).toHaveLength(1);expect(controller.jobs[0]).toMatchObject({route:'native',text:'Text without document'});});
+test('removing a document from local schedule moves it to native on Save',async()=>{await controller.openEditor();await controller.attach(Uint8Array.of(1),'file.pdf','application/pdf',editor().nonce);await save('Caption');const first=controller.jobs[0];expect(first.route).toBe('local');await controller.openEditor(first.id);await controller.action({type:'scheduleFile',remove:true});await save('Text without document');expect(state.scheduled).toHaveLength(0);expect(page.fixtureNativeItems).toHaveLength(1);expect(controller.jobs[0]).toMatchObject({route:'native',text:'Text without document'});
+ // The dropped local copy is deleted now, not left for the next start's collection.
+ await vi.waitFor(()=>expect(readdirSync(join(directory,'scheduled')).filter(name=>name.startsWith(first.file!.id))).toEqual([]));});
 test('native Send now is rejected in both action routes',async()=>{await controller.openEditor();await save();const id=controller.jobs[0].id;await expect(controller.action({type:'scheduleJob',id,operation:'send'})).rejects.toThrow('cannot be sent now');await controller.openEditor(id);await expect(save('No send now',{sendNow:true})).rejects.toThrow('cannot be sent now');expect(page.fixtureScheduledSent).toHaveLength(0);expect(page.fixtureNativeItems).toHaveLength(1);});
 
 test('failed composer clearing is visible and leaves the accepted native copy outside the local sender',async()=>{
