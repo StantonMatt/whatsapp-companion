@@ -1,3 +1,6 @@
+import { ScheduledController } from './scheduled-controller';
+import { scheduledScript } from './scheduled-page';
+import { SCHEDULE_SCHEME } from './scheduled-files';
 import { StickerTagQueue } from './sticker-tagging';
 import { checkStickerDimensions } from './sticker-fingerprint';
 import { decodeStickerTagFrames, tagImagesSchema } from './sticker-tag-images';
@@ -35,7 +38,7 @@ import { PickerDiagnostics } from './picker-diagnostics';
 import { DirectStickerSender } from './direct-sticker-sender';
 import { DirectStickerSafety } from './direct-sticker-safety';
 import { installEditContextMenus } from './context-menu';
-import { installRemotePermissions, NotificationConsent } from './permissions';
+import { installLocalRecordingPermissions, installRemotePermissions, NotificationConsent } from './permissions';
 import { StartAtLogin, loginExecutable } from './autostart';
 import { createCompanionTray } from './tray';
 import { unreadCountFromTitle } from './tray-badge';
@@ -49,7 +52,7 @@ import { safeRendererSend, requireRendererSend, positiveBounds, cleanupOnce, qui
 // compatibility fallback to remove protection from the embedded remote page.
 app.commandLine.removeSwitch('no-sandbox');
 app.enableSandbox();
-protocol.registerSchemesAsPrivileged([{ scheme: STICKER_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
+protocol.registerSchemesAsPrivileged([{ scheme: SCHEDULE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, bypassCSP: true } }, { scheme: STICKER_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 const fixture = process.argv.includes('--fixture') && !app.isPackaged;
 const dataArg = process.argv.find(x => x.startsWith('--data-dir='));
 if (dataArg && !app.isPackaged) app.setPath('userData', resolve(dataArg.slice(11)));
@@ -126,6 +129,7 @@ async function start() {
   let shieldCapTimer: ReturnType<typeof setTimeout> | undefined;
   let shieldRestoreTimer: ReturnType<typeof setTimeout> | undefined;
   let shieldRestoreNonce: string | undefined;
+  let scheduler: ScheduledController | undefined;
   let panel: Panel = null, panelChat: string | null = null;
   let indexDrained = false;
   let gcTimer: ReturnType<typeof setTimeout> | undefined;
@@ -282,7 +286,7 @@ async function start() {
   const syncChrome = () => {
     if (closing || remote.webContents.isDestroyed() || controls.webContents.isDestroyed()) return;
     const bounds = shieldPanel ?? controls.getBounds(), zoom = remote.webContents.getZoomFactor();
-    chromeSync.next({ type: 'chrome', panel, pending: pendingChrome, aiFeatures: store.state.global.aiFeatures,
+    chromeSync.next({ type: 'chrome', panel, pending: pendingChrome, aiFeatures: store.state.global.aiFeatures, scheduledEnabled: scheduler?.queue.enabled() ?? store.state.global.scheduledSend, scheduled: (scheduler?.jobs ?? store.state.scheduled).map(j => ({ wid: j.destination.wid, title: j.destination.title, due: j.due, state: j.state })), scheduledWid: scheduler?.chatWid, voiceDrafts:scheduler?.runtime.voiceDrafts,
       panelBounds: panel ? { left: bounds.x / zoom, right: (bounds.x + bounds.width) / zoom } : null });
   };
   let initialBoundsLogged = false;
@@ -293,10 +297,14 @@ async function start() {
     if (!initialBoundsLogged) { initialBoundsLogged = true; startupDiagnostics.record('bounds', { width, height }); }
     remote.setBounds({ x: 0, y: 0, width, height });
     const rail = Math.min(100, Math.max(0, chrome.rail));
-    const panelWidth = Math.min(width - rail, Math.max(380, panel === 'chat' ? 430 : chrome.listWidth));
-    const controlsX = shieldPanel?.x ?? (panel === 'chat' ? width - panelWidth : rail);
+    const schedulingRight = panel === 'scheduled-chat' || panel === 'schedule-compose';
+    const panelWidth = Math.min(width - rail, Math.max(380, panel === 'schedule-compose' && !scheduler?.queue.runtime.editor?.jobId ? 368 : panel === 'chat' || panel === 'scheduled-chat' || panel === 'schedule-compose' ? 430 : chrome.listWidth));
+    const controlsX = shieldPanel?.x ?? (panel === 'chat' || schedulingRight ? width - panelWidth : rail);
     controls.setBounds(shieldExpanded ? { x: controlsX, y: 0, width: width - controlsX, height } : { x: controlsX, y: 0, width: panelWidth, height });
-    controls.setVisible(panel !== null || shieldPanel !== null);
+    if (scheduler?.queue.runtime.sending) controls.setBounds({ x: 0, y: 0, width, height });
+    else if (panel === 'schedule-compose' && !scheduler?.queue.runtime.editor?.jobId) controls.setBounds({ x: width - panelWidth - 16, y: Math.max(0, height - (scheduler?.queue.runtime.editor?.file ? 720 : 670)), width: panelWidth, height: Math.min(scheduler?.queue.runtime.editor?.file ? 640 : 570, height - 80) });
+    else if (!panel && (scheduler?.queue.runtime.countdown || scheduler?.queue.runtime.notice)) controls.setBounds({ x: Math.max(rail, width - 560), y: height - 100, width: Math.min(544, width - rail), height: 80 });
+    controls.setVisible(panel !== null || shieldPanel !== null || Boolean(scheduler?.queue.runtime.sending || scheduler?.queue.runtime.countdown || scheduler?.queue.runtime.notice));
     syncChrome();
   };
   // KDE can emit window resize/maximize before committing the content area's new size.
@@ -307,6 +315,7 @@ async function start() {
   controls.webContents.on('did-finish-load', () => controls.webContents.setZoomMode('disabled'));
   void controls.webContents.setVisualZoomLevelLimits(1, 1);
   controls.webContents.on('before-input-event', (event, input) => {
+    if (scheduler?.queue.runtime.sending) { event.preventDefault(); return; }
     if ((input.control || input.meta) && ['+', '=', '-', '0'].includes(input.key)) event.preventDefault();
   });
   const stopMakerInput = () => {
@@ -362,7 +371,7 @@ async function start() {
   // availability and route selection use the raw conversation/composer state.
   const stickerSendBlockedReason = () => stickerTransfer.blockedReason(assistant.snapshot, makerInputCleaning);
   const libraryMessage = () => (store.durabilityWarning ? 'Sticker changes saved; disk sync pending.' : undefined) ?? stickerBlobErrors.values().next().value ?? stickerIntakeError ?? store.recoveryHint ?? (store.state.stickers.length >= MAX_LIBRARY_STICKERS || store.state.stickers.reduce((total, s) => total + s.size, 0) >= MAX_LIBRARY_BYTES ? 'Sticker library is full' : undefined);
-  const status = (): Status => ({ sequence, panel, stickerTagging: stickerTags.progress, stickerTags: stickerTags.items, stickerTagPause: stickerTags.pause, stickerLibraryError: libraryMessage(), stickerLocation, stickerShield, stickerSend: stickerTransfer.send, theme: chrome.theme, runtimePaused: assistant.isRuntimePaused(), state: directStickerSafety.state(), chat: { destinationToken: stickerTransfer.destinationToken(assistant.snapshot), chatId: assistant.snapshot.chatId, settingsId: assistant.snapshot.settingsId, name: assistant.snapshot.name, kind: assistant.snapshot.kind, ready: (presentedSnapshot ?? assistant.snapshot).ready, canSendSticker: !stickerSendBlockedReason(), stickerSendBlockedReason: stickerSendBlockedReason(), loadedSentSamples: styleSamples(assistant.snapshot.messages.filter(m => m.outgoing && !m.directionFallback).map(m => m.text)).length }, keys: { openai: vault.has('openai'), anthropic: vault.has('anthropic') }, secureStorage: vault.secure(), fixture, message: assistant.message, pending: assistant.pending });
+  const status = (): Status => ({ sequence, panel, schedule: scheduler?.runtime, stickerTagging: stickerTags.progress, stickerTags: stickerTags.items, stickerTagPause: stickerTags.pause, stickerLibraryError: libraryMessage(), stickerLocation, stickerShield, stickerSend: stickerTransfer.send, theme: chrome.theme, runtimePaused: assistant.isRuntimePaused(), state: scheduler?.queue.project(directStickerSafety.state()) ?? directStickerSafety.state(), chat: { destinationToken: stickerTransfer.destinationToken(assistant.snapshot), chatId: assistant.snapshot.chatId, settingsId: assistant.snapshot.settingsId, name: assistant.snapshot.name, kind: assistant.snapshot.kind, ready: (presentedSnapshot ?? assistant.snapshot).ready, canSendSticker: !stickerSendBlockedReason(), stickerSendBlockedReason: stickerSendBlockedReason(), loadedSentSamples: styleSamples(assistant.snapshot.messages.filter(m => m.outgoing && !m.directionFallback).map(m => m.text)).length }, keys: { openai: vault.has('openai'), anthropic: vault.has('anthropic') }, secureStorage: vault.secure(), fixture, message: assistant.message, pending: assistant.pending });
   let lastMakerDiagnostic: Status['stickerSend'];
   const recordStickerSend = () => {
     const send = stickerTransfer.send;
@@ -418,6 +427,48 @@ async function start() {
       return remote.webContents.executeJavaScript(script);
     }
   });
+  let scheduledPageTail: Promise<unknown> = Promise.resolve();
+  const executeSchedule = (script: string): Promise<unknown> => {
+    const operation = scheduledPageTail.then(() => {
+      if (closing || remote.webContents.isDestroyed() || (fixture ? remote.webContents.getURL() !== remoteURL : new URL(remote.webContents.getURL()).origin !== 'https://web.whatsapp.com')) throw new Error('Remote page changed');
+      return remote.webContents.executeJavaScript(script);
+
+    });
+    scheduledPageTail = operation.then(() => undefined, () => undefined);
+    return operation;
+  };
+  scheduler = new ScheduledController({ store, directory: app.getPath('userData'), win,
+    execute: executeSchedule, startAtLogin: () => startAtLogin, loggedOut:()=>lastBoot?.phase==='login'||accountSafety==='logged-out', snapshot: () => assistant.snapshot, ready: () => connectorReady && lastBoot?.phase === 'shell' && !accountSafety,
+    blocked: () => Boolean(accountSafety), busy: () => Boolean(makerInputOwner || stickerTransfer.send && ['finding','preparing','sending'].includes(stickerTransfer.send.state)),
+    publish, layout, beforeSend: async () => {
+      assistant.activity();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const capture = await Promise.race([remote.webContents.capturePage(), new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 1200); })]);
+        if (!capture || capture.isEmpty() || closing) return;
+        const size = capture.getSize(), scale = Math.min(1,1600/size.width,1000/size.height);
+        const bytes = capture.resize({width:Math.max(1,Math.round(size.width*scale)),height:Math.max(1,Math.round(size.height*scale))}).toJPEG(65);
+        if (bytes.length <= 1024*1024) return `data:image/jpeg;base64,${bytes.toString('base64')}`;
+      } catch { /* Input remains shielded when an OS capture is unavailable. */ }
+      finally { clearTimeout(timer); }
+    }, panel: () => panel, open: next => openPanel(next, true),
+    draft: async (expected, text, destination, fingerprint) => {
+      if (closing || remote.webContents.isDestroyed() || (fixture ? remote.webContents.getURL() !== remoteURL : new URL(remote.webContents.getURL()).origin !== 'https://web.whatsapp.com')) throw new Error('Remote page changed');
+      // Lexical's execCommand requires this WebContents to own focus. Native
+      // handoffs await draft clearing before closing the trusted popover.
+      remote.webContents.focus();
+      const result = await executeSchedule(scheduledScript({ phase: 'draft', nonce: randomUUID(), deadline: Date.now() + 3000, destination, fingerprint, expected, text }));
+      if (!(result && typeof result === 'object' && 'code' in result && result.code === 'draft-updated')) throw new Error('The draft changed');
+    }
+  });
+  controls.webContents.session.protocol.handle(SCHEDULE_SCHEME, request => {
+    const id = new URL(request.url).pathname.slice(1), editorFile = scheduler?.queue.runtime.editor?.file;
+    const file = editorFile?.id === id ? editorFile : scheduler?.jobs.find(j => j.file?.id === id && j.state !== 'sent')?.file;
+    return scheduler!.files.response(request, 'null', file);
+  });
+  remoteSession.protocol.handle(SCHEDULE_SCHEME, request => scheduler!.files.response(request, fixture ? 'null' : 'https://web.whatsapp.com'));
+  // Keyboard input cannot reach WhatsApp while the scheduled-send shield owns it.
+  remote.webContents.on('before-input-event', event => { if (scheduler?.queue.runtime.sending) event.preventDefault(); });
   const stopStickerLookup = () => { settleMakerInput(); clearTimeout(stickerSendTimer); if (!remote.webContents.isDestroyed()) sendRemote({ type: 'cancelSticker' }); };
   const restoreShieldBounds = () => {
     clearTimeout(shieldRestoreTimer); shieldRestoreTimer = undefined; shieldRestoreNonce = undefined;
@@ -542,6 +593,8 @@ async function start() {
       assistant.message = 'Chat settings need recognizable messages. Wait for this conversation to load.';
       sendRemote({ type: 'notice', text: assistant.message }); publish(); return;
     }
+    if (panel === 'schedule-compose' && next !== 'schedule-compose' && scheduler?.queue.runtime.editor?.busy) return;
+    if (panel === 'schedule-compose' && next !== 'schedule-compose') scheduler?.closeEditor();
     panel = next; panelChat = next === 'chat' ? assistant.snapshot.settingsId! : null;
     clearTimeout(locateRequest?.timer); locateRequest = undefined; stickerLocation = null;
     if (panel) assistant.activity();
@@ -559,7 +612,7 @@ async function start() {
     if (mainFrame && !inPlace) { statusPublisher.reset(); panel = null; panelChat = null; cancelSticker(); finishMakerInput(); clearStickerShield(true); layout(); assistant.activity(); }
   });
   controls.webContents.on('did-start-loading', () => statusPublisher.reset());
-  controls.webContents.on('did-finish-load', () => { statusPublisher.reset(); publish(); });
+  controls.webContents.on('did-finish-load', () => { scheduler?.pauseVoice(); void scheduler?.action({type:'scheduleComposition',composing:false}); statusPublisher.reset(); publish(); });
   controls.webContents.on('destroyed', () => statusPublisher.reset());
   const stickerInbox = new StickerInbox(store, () => {
     stickerTags.observe();
@@ -688,12 +741,37 @@ async function start() {
     if (stickerTransfer.send?.id === id && stickerTransfer.revokeIfNotAuthorized()) { stopStickerLookup(); clearStickerShield(); }
     stickerBlobErrors.delete(id);
   };
+  ipcMain.handle('companion:voice-recording', async (event, raw: unknown) => {
+    if(closing||!isLocal(event)) return {ok:false,error:'Denied'};
+    const input=z.object({id:z.string().uuid(),phase:z.enum(['segment','finish'])}).strict().safeParse(raw);
+    if(!input.success) return {ok:false,error:'Invalid recording'};
+    try { const segment=await scheduler!.voiceRecording(input.data.id,input.data.phase); return {ok:true,segment}; }
+    catch(error) { return {ok:false,error:error instanceof Error?error.message:'Couldn’t save recording.'}; }
+  });
+  ipcMain.handle('companion:voice-chunk', async(event,raw:unknown)=>{
+    if(closing||!isLocal(event)) return {ok:false,error:'Denied'};
+    const input=z.object({id:z.string().uuid(),segment:z.string().uuid(),bytes:z.instanceof(Uint8Array).refine(b=>b.length>0&&b.length<=1024*1024),peaks:z.array(z.number().min(0).max(1)).max(1000),duration:z.number().min(0).max(900)}).strict().safeParse(raw);
+    if(!input.success) return {ok:false,error:'Invalid recording chunk'};
+    try {const d=input.data; await scheduler!.voices.append(d.id,d.segment,d.bytes,d.peaks,d.duration);return{ok:true};}catch{return{ok:false,error:'Couldn’t save recording. Check disk space.'};}
+  });
+  ipcMain.handle('companion:schedule-file', async (event, raw: unknown) => {
+    if (closing || !isLocal(event)) return { ok: false, error: 'Denied' };
+    const input = z.object({ bytes: z.instanceof(Uint8Array).refine(b => b.byteLength > 0 && b.byteLength <= 100 * 1024 * 1024), name: z.string().min(1).max(255), mime: z.string().min(1).max(150), nonce: z.string().uuid() }).strict().safeParse(raw);
+    if (!input.success) return { ok: false, error: 'Choose one file up to 100 MB.' };
+    try { await scheduler!.attach(input.data.bytes, input.data.name, input.data.mime, input.data.nonce); return { ok: true }; }
+    catch { return { ok: false, error: 'Couldn’t copy this file.' }; }
+  });
   ipcMain.handle('companion:action', async (event, raw: unknown) => {
     if (closing || !isLocal(event)) return { ok: false, error: 'Denied' };
     const parsed = actionSchema.safeParse(raw);
     if (!parsed.success) return { ok: false, error: 'Invalid setting. Check the value and try again.' };
     const action = parsed.data;
+    if (scheduler?.queue.runtime.sending && ['sendSticker', 'reload', 'scheduleOpen'].includes(action.type)) return { ok: false, error: 'A scheduled message is sending.' };
+    scheduler?.activity();
     try {
+      if (action.type === 'scheduleLogin') { login.change(action.enabled, startAtLogin, value => store.update(state => { state.desktop.startAtLogin = value; })); startAtLogin = action.enabled; tray?.refresh(); publish(); return { ok: true }; }
+      if (action.type.startsWith('schedule')) { await scheduler?.action(action); return { ok: true }; }
+      if (action.type === 'panel' && action.panel === 'schedule-compose') { await scheduler?.openEditor(); return { ok: true }; }
       if (!store.state.global.aiFeatures && (
         ['provider', 'reasoning', 'key', 'deleteKey', 'testProvider', 'getKey', 'learn', 'profile', 'resetProfile', 'resetStylePreferences', 'autoRules', 'autoPermission', 'tagStickers', 'suggestStickerTags', 'retryStickerTags', 'resetPreferences'].includes(action.type) ||
         action.type === 'preferences' && Object.keys(action.patch).some(key => !['aiFeatures', 'directStickerSend'].includes(key))
@@ -845,7 +923,7 @@ async function start() {
           const v = accountSafetyEventSchema.safeParse(raw);
           if (v.success) {
             accountSafety = v.data.reason;
-            if (accountSafety) disableDirect(accountSafety);
+            if (accountSafety) { disableDirect(accountSafety); scheduler?.queue.disable(accountSafety); }
           }
           break;
         }
@@ -919,19 +997,22 @@ async function start() {
             presentedSnapshot = stickerReadiness.present(snapshot, stickerTransfer.ownsMaker(snapshot) ? snapshot.stickerPreparation : undefined);
             const revoked = observeStickerDestination(snapshot);
             if (nonce.success) assistant.receive(snapshot, false, nonce.data);
+            void scheduler?.observe().catch(() => {});
+            scheduler?.queue.wake();
             if (revoked) publish();
           } break;
         }
+        case 'nativeScheduledChanged': { if(z.object({type:z.literal('nativeScheduledChanged')}).strict().safeParse(raw).success&&scheduler?.queue.enabled())void scheduler.native.refresh(scheduler.queue.runtime.editor?.destination); break; }
         case 'navigate': {
-          const v = z.object({ type: z.literal('navigate'), panel: panelSchema }).strict().safeParse(raw);
-          if (v.success) openPanel(v.data.panel === panel ? null : v.data.panel); break;
+          const v = z.object({ type: z.literal('navigate'), panel: panelSchema, voice:z.boolean().optional() }).strict().safeParse(raw);
+          if (v.success) { if (v.data.panel === 'schedule-compose') void scheduler?.openEditor(undefined,v.data.voice).catch(() => { assistant.message = 'Couldn’t open scheduling for this chat.'; publish(); }); else openPanel(v.data.panel === panel ? null : v.data.panel); } break;
         }
         case 'chrome': {
           const v = z.object({ type: z.literal('chrome'), rail: z.number().finite().min(0).max(100), listWidth: z.number().finite().min(0).max(1500), theme: z.enum(['dark', 'light']) }).strict().safeParse(raw);
           if (v.success && (chrome.rail !== v.data.rail || chrome.listWidth !== v.data.listWidth || chrome.theme !== v.data.theme)) { chrome = v.data; layout(); publish(); } break;
         }
         case 'cancelAuto': assistant.activity(); break;
-        case 'activity': { const v = z.object({ type: z.literal('activity'), editing: z.boolean().optional() }).strict().safeParse(raw); if (v.success) assistant.activity(v.data.editing); break; }
+        case 'activity': { scheduler?.activity(); const v = z.object({ type: z.literal('activity'), editing: z.boolean().optional() }).strict().safeParse(raw); if (v.success) assistant.activity(v.data.editing); break; }
         case 'applied': { const v = z.object({ type: z.literal('applied'), key: z.string().max(1_000_000), suggestionId: z.string().uuid(), success: z.boolean().optional() }).strict().safeParse(raw); if (v.success) assistant.applied(v.data); break; }
         case 'displayAck': { const v = displayAckSchema.safeParse(raw); if (v.success) assistant.displayAck(v.data); break; }
         case 'dismiss': { const v = dismissEventSchema.safeParse(raw); if (v.success) assistant.dismiss(v.data); break; }
@@ -986,8 +1067,7 @@ async function start() {
     } finally { permissionDialogsOpen--; startupWatchdog.resetObservations(); }
   }, notifications);
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
-  controls.webContents.session.setPermissionCheckHandler(() => false);
-  controls.webContents.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  installLocalRecordingPermissions(controls.webContents, uiURL, () => !closing && win.isVisible() && !win.isMinimized() && Boolean(scheduler?.queue.enabled() && scheduler?.queue.runtime.editor?.voice?.recording));
   remoteSession.on('will-download', (_event, item) => { item.setSaveDialogOptions({ title: 'Save WhatsApp attachment' }); });
   const remoteLoadRecovery = new RemoteLoadRecovery({
     load: () => { void remote.webContents.loadURL(remoteURL).catch(() => {}); }, stop: () => remote.webContents.stop(),
@@ -1025,6 +1105,7 @@ async function start() {
     if (mainFrame && code !== -3 && !closing) { assistant.message = 'WhatsApp could not load. Check your connection and use Reload WhatsApp.'; publish(); }
   });
   const stopRuntime = cleanupOnce([
+    () => scheduler?.close(),
     () => remoteLoadRecovery.close(),
     () => conversations.close(), () => cancelSticker(), () => stopMakerInput(), () => assistant.cancel(true),
     () => clearStickerShield(true), () => pickerDiagnostics.cancel(), () => stickerTransfer.cancel(), () => recordStickerSend(),
@@ -1073,11 +1154,16 @@ async function start() {
   // query-session-end can still be canceled, so only a confirmed end quits.
   win.on('session-end', () => closeWindow?.());
   // Electron emits a cancelable event here; its typings omit that argument.
+  scheduler.start();
+  powerMonitor.on('suspend', () => scheduler?.pauseVoice());
+  powerMonitor.on('lock-screen', () => scheduler?.pauseVoice());
+  powerMonitor.on('resume', () => scheduler?.queue.wake());
+  powerMonitor.on('unlock-screen', () => scheduler?.queue.wake());
   powerMonitor.on('shutdown', (event?: Electron.Event) => { event?.preventDefault(); closeWindow?.(); });
   const recordVisibility = () => {
     const visible = !win.isDestroyed() && win.isVisible() && !win.isMinimized();
     startupDiagnostics.record('visibility', { visible });
-    if (!visible) startupWatchdog.resetObservations();
+    if (!visible) { startupWatchdog.resetObservations(); scheduler?.pauseVoice(); }
     else maybeAskNotifications();
   };
   win.on('show', recordVisibility); win.on('hide', recordVisibility); win.on('minimize', recordVisibility); win.on('restore', recordVisibility);

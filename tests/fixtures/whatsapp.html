@@ -7,7 +7,9 @@
 let peer='123456@c.us', sequence=0; window.fixtureSent=[];
 function add(text,outgoing=false){const div=document.createElement('div');div.className='message'+(outgoing?' out':'');div.dataset.id=(outgoing?'true_':'false_')+peer+'_'+(++sequence);const span=document.createElement('span');span.className='selectable-text copyable-text';span.textContent=text;div.append(span);document.querySelector('.messages').append(div);div.scrollIntoView();}
 function send(){const editor=document.querySelector('[role=textbox]');if(editor?.innerText.trim()){window.fixtureSent.push(editor.innerText);add(editor.innerText,true);editor.innerText='';updateSend();}}
-function updateSend(){const editor=document.querySelector('[role=textbox]'), existing=document.querySelector('.send');if(!editor){existing?.remove();return;}if(editor.innerText.trim()&&!existing){const button=document.createElement('button');button.className='send';button.setAttribute('aria-label','Send');button.innerHTML='<span data-icon="send">➤</span>';button.onclick=send;document.querySelector('footer').append(button);}else if(!editor.innerText.trim()){existing?.remove();}}
+function updateSend(){updateFixtureMic();const editor=document.querySelector('[role=textbox]'), existing=document.querySelector('.send');if(!editor){existing?.remove();return;}if(editor.innerText.trim()&&!existing){const button=document.createElement('button');button.className='send';button.setAttribute('aria-label','Send');button.innerHTML='<span data-icon="send">➤</span>';button.onclick=send;document.querySelector('footer').append(button);}else if(!editor.innerText.trim()){existing?.remove();}}
+function updateFixtureMic(){const e=document.querySelector('footer [role=textbox]');let mic=document.querySelector('.fixture-voice');if(window.fixtureVoiceTest&&e&&!e.textContent.trim()){if(!mic){mic=document.createElement('button');mic.className='fixture-voice';mic.setAttribute('aria-label','Voice message');mic.innerHTML='<span data-icon="ptt">🎤</span>';mic.onclick=()=>{window.fixtureNativeRecorderOpened=(window.fixtureNativeRecorderOpened??0)+1;};document.querySelector('footer').append(mic);}}else mic?.remove();}
+document.addEventListener('input',updateFixtureMic);updateFixtureMic();
 // Remove only the composer, keeping the visible chat and native picker controls.
 let detachedComposer;
 window.fixtureComposerPresent=present=>{
@@ -22,7 +24,7 @@ window.fixtureEmptyComposer=kind=>{
 document.addEventListener('input',e=>{if(e.target.matches('[role=textbox]'))setTimeout(updateSend,100);});
 document.addEventListener('keydown',e=>{if(e.target.matches('[role=textbox]')&&e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send();}});
 document.querySelector('#incoming').onclick=()=>add('See you soon! '+(++sequence));
-function chat(group){document.querySelector('#friend').setAttribute('aria-selected',String(!group));document.querySelector('#group').setAttribute('aria-selected',String(group));peer=group?'999999@g.us':'123456@c.us';const name=group?'Weekend plans':'Alex';document.querySelector('header span').title=name;document.querySelector('header span').textContent=name;document.querySelector('.messages').replaceChildren();const composer=document.querySelector('[role=textbox]');if(composer)composer.textContent='';add(group?'Who is coming on Saturday?':'See you this evening?');}
+function chat(group){document.querySelector('#friend').setAttribute('aria-selected',String(!group));document.querySelector('#group').setAttribute('aria-selected',String(group));peer=group?'999999@g.us':'123456@c.us';const name=group?'Weekend plans':'Alex';document.querySelector('header span').title=name;document.querySelector('header span').textContent=name;document.querySelector('.messages').replaceChildren();const composer=document.querySelector('[role=textbox]');if(composer)composer.textContent='';add(group?'Who is coming on Saturday?':'See you this evening?');updateFixtureMic();}
 document.querySelector('#friend').onclick=()=>chat(false);document.querySelector('#group').onclick=()=>chat(true);
 document.querySelector('#replace').onclick=()=>{const old=document.querySelector('[role=textbox]');old.replaceWith(old.cloneNode());};
 document.querySelector('#sticker').onclick=()=>{const canvas=document.createElement('canvas');canvas.width=160;canvas.height=160;const ctx=canvas.getContext('2d');ctx.fillStyle='#ffcf66';ctx.beginPath();ctx.arc(80,80,68,0,Math.PI*2);ctx.fill();ctx.font='80px system-ui';ctx.fillStyle='#705324';ctx.fillText('☺',35,107);const img=document.createElement('img');img.alt='sticker';img.src=window.fixtureAnimatedSticker?animatedFixture(canvas.toDataURL('image/webp')):canvas.toDataURL('image/webp');img.width=100;window.fixtureStickerSource=img.src;document.querySelector('.messages').append(img);};
@@ -211,6 +213,44 @@ const directModules={
    return window.fixtureDirectSendShape?{}:[Promise.resolve(model),Promise.resolve(true)];
  }}
 };
+window.fixtureScheduledSent=[];
+const scheduledModel=(destination,text,type='chat')=>({id:new FixtureMsgKey({to:destination.id,id:'scheduled'+(++sequence)}),to:destination.id,body:text,type,ack:window.fixtureScheduledAck??1});
+directModules.WAWebCmd={Cmd:{async openChatBottom({chat}){window.fixtureDirectSetPeer(chat.id.toString());}}};
+directModules.WAWebSendTextMsgChatAction={sendTextMsgToChat(destination,text,options={}){const model=scheduledModel(destination,text);options.onMsgKeyCreated?.(model.id);window.fixtureScheduledSent.push({peer:destination.id.toString(),text,type:'chat'});add(text,true);return [Promise.resolve(model),Promise.resolve(true)];}};
+directModules.WAWebMediaOpaqueData={createFromData:async file=>file};
+directModules.WAWebPrepRawMedia={prepRawMedia(file,options){return {waitForPrep:async()=>({type:options.isPtt?'ptt':options.asDocument?'document':file.type.split('/')[0],mimetype:file.type}),sendToChat({chat:destination,options:{caption,onMsgKeyCreated}}){const type=options.isPtt?'ptt':options.asDocument?'document':file.type.split('/')[0],model=scheduledModel(destination,caption,type);onMsgKeyCreated?.(model.id);window.fixtureScheduledSent.push({peer:destination.id.toString(),text:caption,type,name:file.name,size:file.size,mime:file.type,duration:options.precomputedFields?.duration,waveform:Array.from(options.precomputedFields?.waveform??[])});add(caption||file.name,true);return Promise.resolve(model);}};}};
+directModules.WAWebABProps={getABPropConfigValue:()=>false};
+directModules.WAWebSendScheduledMsgAction={sendScheduledTextMsgToChat:({chat,scheduledTimestampS,text})=>{},sendScheduledMediaMsgToChat:({chat,medias,opts,scheduledTimestampS})=>{}};
+directModules.WAWebIsScheduledMessagesAvailableForChat={isScheduledMessagesAvailableForChat:()=>false,isScheduledMediaAvailableForChat:()=>false};
+
+// Native scheduler fixture: disabled by default so the local-queue scenarios
+// remain unchanged. Enabling this flag represents account rollout, never an
+// override used against a real WhatsApp module.
+window.fixtureNativeEnabled=false;window.fixtureNativeItems=[];window.fixtureNativeDelivered=new Map();
+const nativeEvents=new Map();
+directModules.WAWebCmd.Cmd.on=(name,handler)=>{if(!nativeEvents.has(name))nativeEvents.set(name,new Set());nativeEvents.get(name).add(handler);};
+directModules.WAWebCmd.Cmd.off=(name,handler)=>nativeEvents.get(name)?.delete(handler);
+const nativeEmit=(name,value)=>{for(const handler of nativeEvents.get(name)??[])handler(value);};
+directModules.WAWebScheduledMessagesGatingUtils={isScheduledMessagesSenderEnabled:()=>window.fixtureNativeEnabled,getScheduledMessagesMinDurationSeconds:()=>600,getScheduledMessagesMaxDurationSeconds:()=>1209600};
+directModules.WAWebIsScheduledMessagesAvailableForChat={isScheduledMessagesAvailableForChat:()=>window.fixtureNativeEnabled&&!window.fixtureNativeUnsupportedChat,isScheduledMediaAvailableForChat:()=>window.fixtureNativeEnabled&&!window.fixtureNativeUnsupportedMedia};
+directModules.WAWebIsScheduledTimeValid={default:(timestamp,now)=>timestamp-Math.floor(now/60)*60>=600&&timestamp-now<=1209600};
+directModules.WAWebNetworkStatus={get online(){return window.fixtureNativeConnected!==false;}};
+directModules.WAWebSocketModel={Socket:{get state(){return window.fixtureNativeConnected===false?'DISCONNECTED':'CONNECTED';}}};
+directModules.WAWebWidToJid={widToChatJid:id=>id.toString()};
+directModules.WAWebSchemaScheduledMsgRevealKey={getScheduledMsgRevealKeyTable:()=>({all:async()=>window.fixtureNativeItems.map(x=>({...x,revealKey:'SECRET_MUST_NOT_CROSS_IPC',encPayload:'SECRET_MUST_NOT_CROSS_IPC'}))})};
+directModules.WAWebScheduledMsgStore={getScheduledMsgDataForChat:async id=>window.fixtureNativeItems.filter(x=>x.chatId===id).map(({msgId,status,scheduledTimestampS,type,text})=>({msgId,status,scheduledTimestampS,isLocalOnly:status==='FAILED',msgData:{id:'scheduled-drawer-'+msgId,type,body:type==='chat'?text:'thumbnail-base64',caption:type==='chat'?undefined:text}})),getScheduledMessageCount:async id=>window.fixtureNativeItems.filter(x=>x.chatId===id&&x.status==='PENDING').length};
+const nativeSchedule=async(chat,text,type,scheduledTimestampS,onScheduled)=>{
+ if(window.fixtureNativeDelay)await new Promise(r=>setTimeout(r,window.fixtureNativeDelay));
+ if(window.fixtureNativeReject)return false;
+ const key=new FixtureMsgKey({to:chat.id,id:'native'+(++sequence)}),msgId=key.toString();
+ window.fixtureNativeItems.push({msgId,chatId:chat.id.toString(),status:'PENDING',scheduledTimestampS,type,text});
+ onScheduled?.(key);nativeEmit('scheduled_msg_changed_from_bridge',chat.id.toString());return true;
+};
+directModules.WAWebSendScheduledMsgAction={sendScheduledTextMsgToChat:({chat,text,scheduledTimestampS,onScheduled})=>nativeSchedule(chat,text,'chat',scheduledTimestampS,onScheduled),async sendScheduledMediaMsgToChat({chat,medias,scheduledTimestampS}){await nativeSchedule(chat,medias[0].media.caption,medias[0].media.type,scheduledTimestampS);}};
+directModules.WAWebAttachMediaCollection=class {async processAttachmentsForChat(files){const file=files[0].file;this.models=[{id:'fixture-media',type:file.type.split('/')[0],state:'ready',mimetype:file.type,sendToChat(){}}];}getModelsArray(){return this.models;}releaseAttachMediaResources(){}delete(){}};
+directModules.WAWebUnscheduleMsgAction={async unscheduleMsgAction(id,msgId){if(window.fixtureNativeCancelReject)throw Error('fixture cancellation rejection');window.fixtureNativeItems=window.fixtureNativeItems.filter(x=>x.msgId!==msgId||x.chatId!==id);nativeEmit('scheduled_msg_revealed_from_bridge',msgId);}};
+directModules.WAWebCollections.Msg.get=key=>window.fixtureNativeDelivered.get(key?.toString());
+window.fixtureNativeDeliver=msgId=>{const item=window.fixtureNativeItems.find(x=>x.msgId===msgId);if(!item)return;const id={toString:()=>item.msgId,fromMe:true,remote:directWid(item.chatId)};window.fixtureNativeDelivered.set(msgId,{id,to:directWid(item.chatId),ack:1,body:item.text});window.fixtureNativeItems=window.fixtureNativeItems.filter(x=>x.msgId!==msgId);nativeEmit('scheduled_msg_revealed_from_bridge',msgId);};
 window.require=name=>{if(window.fixtureDirectModulesMissing)throw new Error('fixture modules missing');if(window.fixtureDirectShapeMismatch)return {};if(!(name in directModules))throw new Error('fixture unknown module');return directModules[name];};
 
 // Startup fixture variants never connect to WhatsApp. Detach the shell entirely

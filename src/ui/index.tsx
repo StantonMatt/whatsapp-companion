@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { DesktopAPI, Status, StatusUpdate, Action, ActionResult, Panel } from '../shared/model';
 import { StatusCache } from '../core/status';
+import { ScheduledList, ScheduleEditor, ScheduleOverlay } from './scheduled';
 import { Settings } from './settings';
 import { Stickers } from './stickers';
 import { useShield } from './shield';
@@ -30,9 +31,12 @@ function App() {
       if (preserves && (event.type === 'pointerdown' || (event.type === 'keydown' && (key === 'Enter' || key === ' ')))) return;
       void window.companion.action({ type: 'cancelAuto' }).catch(() => {});
     };
+    const composition = (event: Event) => { if (event.isTrusted) void window.companion.action({type:'scheduleComposition',composing:event.type==='compositionstart'}).catch(()=>{}); };
+    document.addEventListener('compositionstart',composition,true); document.addEventListener('compositionend',composition,true);
     for (const name of ['pointerdown', 'keydown', 'beforeinput', 'wheel']) document.addEventListener(name, activity, { capture: true, passive: true });
     return () => {
       unsubscribe();
+      document.removeEventListener('compositionstart',composition,true); document.removeEventListener('compositionend',composition,true);
       for (const name of ['pointerdown', 'keydown', 'beforeinput', 'wheel']) document.removeEventListener(name, activity, true);
     };
   }, []);
@@ -51,21 +55,22 @@ function App() {
   useEffect(() => {
     const escape = (e: KeyboardEvent) => {
       // Escape belongs to an open native picker before it belongs to the panel.
-      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('select:open, dialog[open]')) close();
+      if (panel !== 'schedule-compose' && e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('select:open, dialog[open]')) close();
     };
     document.addEventListener('keydown', escape); return () => document.removeEventListener('keydown', escape);
-  }, [navigate]);
+  }, [navigate, panel]);
   const shield = useShield(status);
   return <>
     <div className="app-frame" data-enlarged={shield.frame ? '' : undefined} style={shield.frame}>
-      <div data-testid="assistant-status" className={panel && panel !== 'stickers' ? 'connection-status' : 'sr-only'} role="status">{status?.message === 'Thinking…' ? '' : status?.message ?? 'Starting…'}</div>
+      <div data-testid="assistant-status" className={panel && panel !== 'stickers' && !panel.startsWith('schedule') ? 'connection-status' : 'sr-only'} role="status">{status?.message === 'Thinking…' ? '' : status?.message ?? 'Starting…'}</div>
       {error && panel && <div className="error-banner" role="alert">{error}<button aria-label="Dismiss error" onClick={() => setError('')}>×</button></div>}
-      {panel && status && <aside className="panel" aria-label={panel === 'stickers' ? 'Sticker library' : panel === 'chat' ? 'Chat AI settings' : 'Settings'}>
-        {status.state.global.aiFeatures && status.pending && panel !== 'stickers' && <div className="pending"><b>Scheduled reply</b><p>{status.pending.text}</p><p>After {new Date(status.pending.due).toLocaleTimeString()}</p><button onClick={() => void act({ type: 'cancelAuto' })}>Cancel and pause</button></div>}
-        {panel === 'stickers' ? <Stickers status={status} act={act} navigation={stickerNavigation} openProviders={() => { setSettingsTab('Providers'); void act({ type: 'panel', panel: 'settings' }); }}/> : <Settings key={`${panel}-${panel === 'chat' ? status.chat.settingsId : 'global'}`} status={status} act={act} close={close} initialTab={panel === 'settings' ? settingsTab : null}/>}
+      {panel && status && <aside className="panel" aria-label={panel === 'stickers' ? 'Sticker library' : panel === 'chat' ? 'Chat AI settings' : panel.startsWith('schedule') ? 'Scheduled messages' : 'Settings'}>
+        {status.state.global.aiFeatures && status.pending && panel !== 'stickers' && !panel.startsWith('schedule') && <div className="pending"><b>Scheduled reply</b><p>{status.pending.text}</p><p>After {new Date(status.pending.due).toLocaleTimeString()}</p><button onClick={() => void act({ type: 'cancelAuto' })}>Cancel and pause</button></div>}
+        {panel === 'schedule-compose' && status.schedule?.editor ? <ScheduleEditor key={status.schedule.editor.nonce} status={status} act={act}/> : panel === 'scheduled' || panel === 'scheduled-chat' ? <ScheduledList status={status} act={act}/> : panel === 'stickers' ? <Stickers status={status} act={act} navigation={stickerNavigation} openProviders={() => { setSettingsTab('Providers'); void act({ type: 'panel', panel: 'settings' }); }}/> : <Settings key={`${panel}-${panel === 'chat' ? status.chat.settingsId : 'global'}`} status={status} act={act} close={close} initialTab={panel === 'settings' ? settingsTab : null}/>}
       </aside>}
     </div>
     {shield.layer}
+    <ScheduleOverlay status={status} act={act}/>
   </>;
 }
 createRoot(document.getElementById('root')!).render(<App/>);

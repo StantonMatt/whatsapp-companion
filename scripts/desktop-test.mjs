@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import { join, resolve } from 'node:path';
 
 import { launchApp, closeApp, preserveDiagnostics } from './desktop-harness.mjs';
+import { runScheduledDesktop } from './scheduled-desktop.mjs';
 import { runTrayDesktop } from './tray-desktop.mjs';
 import { runStickerTaggingDesktop } from './sticker-tagging-desktop.mjs';
 
@@ -2812,6 +2813,7 @@ try {
   console.log('PASS hidden uncommitted navigation stops and retries into fixture shell without relaunch');
 
   await runStickerTaggingDesktop();
+  await runScheduledDesktop();
 
 } catch (error) {
   failed = true;

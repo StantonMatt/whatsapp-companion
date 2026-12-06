@@ -2,7 +2,7 @@ import { stickerURL } from '../shared/sticker-url';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Status, StickerShield, ViewBounds } from '../shared/model';
 
-type Drawn = { shield: StickerShield; art?: string };
+type Drawn = { shield: StickerShield; art?: string; label?: string };
 const CAP_MS = 10_000, FADE_MS = 150, RESTORE_CAP_MS = 1000;
 
 /** Keeps the panel in place while the controls view expands rightward over the chat, leaving WhatsApp's rail exposed. */
@@ -59,16 +59,16 @@ export function useShield(status: Status | undefined) {
   const drawn = shield ? last.current : leaving;
   return {
     frame: frame ? { '--panel-width': `${frame.width}px` } as React.CSSProperties : undefined,
-    layer: drawn ? <Shield key={drawn.shield.nonce} {...drawn} leaving={!shield}/> : null
+    layer: drawn ? <InputShield key={drawn.shield.nonce} {...drawn} leaving={!shield}/> : null
   };
 }
 
-function Shield({ shield, art, leaving }: Drawn & { leaving: boolean }) {
+export function InputShield({ shield, art, leaving, label }: Drawn & { leaving: boolean }) {
   const { x, y, width, height } = shield.bounds;
   // Inert: it only swallows pointer input over WhatsApp. Escape is handled by the panel.
-  return <div className="shield" aria-hidden="true" data-preserve-auto="" data-leaving={leaving ? '' : undefined} style={{ left: x - shield.panel.x, top: y, width, height }}
+  return <div className="shield" aria-hidden={label ? undefined : true} role={label ? 'status' : undefined} data-preserve-auto="" data-leaving={leaving ? '' : undefined} style={{ left: x - shield.panel.x, top: y, width, height }}
     onMouseDown={e => e.preventDefault()} onContextMenu={e => e.preventDefault()}>
     <img src={shield.image} alt="" draggable={false}/>
-    <div>{art && <img src={art} alt="" draggable={false}/>}<span className="spinner"/></div>
+    <div>{art && <img src={art} alt="" draggable={false}/>}<span className="spinner"/>{label && <span>{label}</span>}</div>
   </div>;
 }

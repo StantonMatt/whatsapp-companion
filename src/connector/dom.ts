@@ -268,6 +268,7 @@ export class DomConnector {
     }
     const conversationOpen = Boolean(conversationVisible && peers.length <= 1 && (chatId || (title && selected && nodes.length)) && name && Date.now() - this.stableSince >= 500);
     const snapshot: Snapshot = { chatId, name, conversationOpen, kind: chatId ? chatId.endsWith('@g.us') ? 'group' : 'direct' : nodes.some(n => ownElements(n, '[data-testid="author"]').length) ? 'group' : 'unknown', messages,
+      recorderActive: Boolean(this.doc.querySelector<HTMLElement>('#main footer [role=timer]')?.getBoundingClientRect().height),
       draft: draft.slice(0, 8000), draftIssue: draft.length > 8000 ? 'too-long' : !emptyComposer && (draft.includes('\ufffc') || editor?.querySelector('[contenteditable="false"]:not(img)') || (editor && !draft)) ? 'unsupported' : null,
       composing: this.composing, focused: Boolean(editor && this.doc.hasFocus() && this.doc.activeElement === editor), caretAtEnd: Boolean(editor && caretAtEnd(editor)),
       ready: conversationOpen && visible(editor) && Date.now() - this.composerStableSince >= 500,
@@ -810,6 +811,7 @@ export class DomConnector {
       const changed = this.aiFeatures !== (command.aiFeatures === true);
       this.aiFeatures = command.aiFeatures === true;
       this.navigation?.update(command.panel, command.pending, this.aiFeatures);
+      this.navigation?.scheduled(command.scheduledEnabled === true, command.scheduled ?? [], command.scheduledWid,command.voiceDrafts);
       if (changed) {
         if (!this.aiFeatures) { this.dispatch = undefined; this.clear(); this.hidePopup(); }
         this.layoutDirty = true; this.refresh(true);

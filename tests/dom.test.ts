@@ -2481,3 +2481,19 @@ test('AI switch hides composer and chat controls, closes the popup, and restores
     document.querySelector('footer')!.remove(); vi.advanceTimersByTime(800); expect(button.hidden).toBe(true);
   } finally { connector.stop(); }
 });
+
+
+test('scheduled long press suppresses only its own pointer click and cancellation clears the gesture', async () => {
+  vi.useFakeTimers(); fixture(); const { Navigation } = await import('../src/connector/navigation');
+  const nav = new Navigation(document, () => {}), send = document.createElement('button');
+  send.setAttribute('aria-label', 'Send'); document.querySelector('#main footer')!.append(send);
+  const other = document.createElement('button'); document.body.append(other);
+  const event = (type: string, target: HTMLElement = send, pointerId = 7) => ({ type, target, pointerId, button: 0, isTrusted: true, composedPath: () => [target, document], preventDefault: vi.fn(), stopImmediatePropagation: vi.fn() });
+  const arm = () => { nav['scheduleEntry'](event('pointerdown') as unknown as Event); vi.advanceTimersByTime(500); expect(nav['scheduleMenu'].hidden).toBe(false); };
+  try {
+    arm(); nav['scheduleEntry'](event('pointerup') as unknown as Event); const own = event('click'); nav['scheduleEntry'](own as unknown as Event); expect(own.preventDefault).toHaveBeenCalledOnce();
+    arm(); nav['scheduleEntry'](event('pointercancel') as unknown as Event); expect(nav['scheduleMenu'].hidden).toBe(true); const afterCancel = event('click'); nav['scheduleEntry'](afterCancel as unknown as Event); expect(afterCancel.preventDefault).not.toHaveBeenCalled();
+    arm(); const unrelated = event('click', other); nav['scheduleEntry'](unrelated as unknown as Event); expect(unrelated.preventDefault).not.toHaveBeenCalled();
+    arm(); const otherPointer = event('click', send, 8); nav['scheduleEntry'](otherPointer as unknown as Event); expect(otherPointer.preventDefault).not.toHaveBeenCalled();
+  } finally { nav.stop(); }
+});
