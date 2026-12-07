@@ -62,8 +62,8 @@ class Item(dbus.service.Object):
     def GetAll(self, iface):
         return {'Title': '', 'Id': 'WhatsApp Companion_status_icon_1', 'Status': 'Active',
                 'Category': 'Communications', 'IconName': '',
-                'IconPixmap': dbus.Array([dbus.Struct((dbus.Int32(2), dbus.Int32(2),
-                    dbus.ByteArray(bytes([255, 255 if icon_version else 0, 0, 255] * 4))), signature='iiay')], signature='(iiay)'),
+                'IconPixmap': dbus.Array([dbus.Struct((dbus.Int32(512), dbus.Int32(512),
+                    dbus.ByteArray(bytes([255, 255 if icon_version else 0, 0, 255] * (512 * 512)))), signature='iiay')], signature='(iiay)'),
                 'Menu': dbus.ObjectPath('/Menu'), 'ItemIsMenu': False,
                 'ToolTip': dbus.Struct(('whatsapp', dbus.Array([], signature='(iiay)'),
                                        'WhatsApp Companion', 'Fixture tooltip'), signature='sa(iiay)ss')}
