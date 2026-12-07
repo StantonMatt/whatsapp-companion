@@ -107,6 +107,10 @@ KWin window rule changes are required.
 # QML syntax/type checks (Qt's qmllint may be outside PATH)
 /usr/lib/qt6/bin/qmllint linux/plasma-tray/package/contents/ui/*.qml
 
+# QML-only regression: 1 MiB pixmaps, oversized menus and deep/cyclic wrappers.
+env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+  dbus-run-session -- /usr/bin/python3 linux/plasma-tray/tests/conversion.py
+
 # Real Qt drag events plus QML/D-Bus integration on a disposable session bus.
 # Needs system Python dbus, gi and PyQt6; creates an offscreen window only.
 env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
@@ -123,7 +127,7 @@ The test covers Id-only discovery for unrelated items, watcher-driven removal
 and rediscovery, discovery with an empty Title, tooltip and DBusMenu decoding,
 show-only invocation twice, normal Activate, the armed handshake, arm failure,
 missing arm and timeout fallback, ignoring a late acknowledgement, real QIcon
-pixmap updates, hover timing, cancel on leave, one show per entry, text
+512×512 pixmap updates, hover timing, cancel on leave, one show per entry, text
 exclusion and rejection of the drop. The app's `tests/tray.test.ts` checks the
 Open action, hidden arm, overlapping activations and three-second expiry.
 `qmllint` has a local suppression for the runtime Applet's contextual-action

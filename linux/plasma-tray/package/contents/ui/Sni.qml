@@ -18,25 +18,45 @@ Item {
     readonly property string subtitle: properties.ToolTip ? properties.ToolTip[3] || "" : ""
     readonly property string iconName: properties.IconName || ""
 
+    // Unwrap scalars only. Never enumerate D-Bus lists/maps: icon byte lists
+    // can contain millions of elements and must stay in Plasma's native model.
     function unwrap(value: var): var {
-        if (value && typeof value !== "string" && typeof value.length === "number") return Array.from(value, unwrap);
-        if (value && typeof value === "object") {
-            if (value.value !== undefined) {
-                if (value.value && typeof value.value === "object" && typeof value.toString === "function") return value.toString();
-                return unwrap(value.value);
-            }
-            const plain = ({});
-            for (const key of Object.keys(value)) plain[key] = unwrap(value[key]);
-            return plain;
+        for (let depth = 0; depth < 8; ++depth) {
+            if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return value;
+            if (!value || typeof value !== "object" || typeof value.length === "number" || value.value === undefined) break;
+            value = value.value;
         }
-        return value;
+        return undefined;
+    }
+
+    function itemProperties(item: var): var {
+        const tooltip = item.ToolTip;
+        return { Id: unwrap(item.Id), Title: unwrap(item.Title), IconName: unwrap(item.IconName),
+            Menu: unwrap(item.Menu) || (item.Menu instanceof DBus.objectPath ? item.Menu.toString() : ""),
+            ToolTip: ["", [], unwrap(tooltip?.[2]), unwrap(tooltip?.[3])] };
+    }
+
+    function menuItems(layout: var): var {
+        const children = layout?.[2];
+        const items = [];
+        // Only direct children are used. Ignore nested layouts and all binary
+        // properties (including icon-data), even if the server ignores depth=1.
+        for (let i = 0; i < Math.min(children?.length || 0, 128); ++i) {
+            const node = children[i];
+            const props = node?.[1];
+            const id = unwrap(node?.[0]);
+            if (typeof id !== "number" || !props) continue;
+            items.push({ id: id, properties: { label: unwrap(props.label), enabled: unwrap(props.enabled),
+                visible: unwrap(props.visible), "toggle-state": unwrap(props["toggle-state"]) } });
+        }
+        return items;
     }
 
     function call(target: string, objectPath: string, iface: string, member: string,
                   signature: string, args: var, done: var, failed: var): void {
         DBus.SessionBus.asyncCall({ service: target, path: objectPath, iface: iface,
             member: member, signature: "(" + signature + ")", arguments: args },
-            reply => { if (done) done(unwrap(reply.values)); },
+            reply => { if (done) done(reply.values); },
             error => {
                 if (failed) failed();
                 else console.warn("WhatsApp tray:", member, error.error.message);
@@ -48,7 +68,12 @@ Item {
         call("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", "org.freedesktop.DBus.Properties",
              "Get", "ss", ["org.kde.StatusNotifierWatcher", "RegisteredStatusNotifierItems"], values => {
             if (current !== generation) return;
-            const sources = values[0] || [];
+            const sources = [];
+            const registered = values[0];
+            for (let i = 0; i < Math.min(registered?.length || 0, 128); ++i) {
+                const candidate = unwrap(registered[i]);
+                if (typeof candidate === "string") sources.push(candidate);
+            }
             if (!sources.includes(source)) { source = ""; properties = ({}); menu = []; menuPath = ""; }
             for (const candidate of sources) {
                 const slash = candidate.indexOf("/");
@@ -59,11 +84,11 @@ Item {
                     if (current !== generation) return;
                     // Electron 44 uses an app-specific Id even when Title is empty.
                     // Read other apps' identity only, never their tooltip content.
-                    if (!/^WhatsApp Companion_status_icon_[0-9]+$/.test(result[0] || "")) return;
+                    if (!/^WhatsApp Companion_status_icon_[0-9]+$/.test(unwrap(result[0]) || "")) return;
                     call(bus, objectPath, "org.freedesktop.DBus.Properties", "GetAll", "s",
                          ["org.kde.StatusNotifierItem"], values => {
                         if (current !== generation) return;
-                        const item = values[0];
+                        const item = itemProperties(values[0]);
                         source = candidate; properties = item;
                         menuPath = item.Menu || "";
                         refreshMenu();
@@ -76,9 +101,10 @@ Item {
     function refreshMenu(): void {
         if (!available || !menuPath) return;
         const current = source;
-        call(service, menuPath, "com.canonical.dbusmenu", "GetLayout", "iias", [0, 1, []], values => {
+        call(service, menuPath, "com.canonical.dbusmenu", "GetLayout", "iias",
+             [0, 1, ["label", "enabled", "visible", "toggle-state"]], values => {
             if (current !== source) return;
-            menu = values[1][2].map(node => ({ id: node[0], properties: node[1] }));
+            menu = menuItems(values[1]);
         });
     }
 
