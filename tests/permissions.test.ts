@@ -230,3 +230,12 @@ test('closing also denies cached media, clipboard, and an Allow queued just befo
   }
   expect(prompt).toHaveBeenCalledTimes(2);
 });
+
+test('Companion microphone permission is restricted to the active trusted audio recorder',async()=>{
+ const {installLocalRecordingPermissions}=await import('../src/main/permissions');let check!:Check,request!:Request,recording=true;
+ const controls={session:{setPermissionCheckHandler:(handler:Check)=>{check=handler;},setPermissionRequestHandler:(handler:Request)=>{request=handler;}}} as unknown as WebContents;
+ const url='file:///app/ui/index.html',details={isMainFrame:true,requestingUrl:url,mediaTypes:['audio']};installLocalRecordingPermissions(controls,url,()=>recording);
+ const callback=vi.fn();request(controls,'media',callback,details);expect(callback).toHaveBeenLastCalledWith(true);expect(check(controls,'media','file://',details)).toBe(true);
+ for(const changed of [{...details,isMainFrame:false},{...details,requestingUrl:'https://web.whatsapp.com/'},{...details,mediaTypes:['video']},{...details,mediaTypes:['audio','video']}]){request(controls,'media',callback,changed);expect(callback).toHaveBeenLastCalledWith(false);}
+ request({} as WebContents,'media',callback,details);expect(callback).toHaveBeenLastCalledWith(false);recording=false;request(controls,'media',callback,details);expect(callback).toHaveBeenLastCalledWith(false);
+});

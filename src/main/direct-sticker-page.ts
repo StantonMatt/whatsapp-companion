@@ -7,6 +7,7 @@ import { readChatTitle } from '../shared/chat-title';
 export async function directStickerMain(readTitle: typeof readChatTitle, args: DirectArguments) {
   const page = window as unknown as {
     require?: (name: string) => any; Debug?: { VERSION?: string };
+    __whatsappCompanionScheduledInFlight?: string;
     __whatsappCompanionDirectStickerInFlight?: { nonce: string; deadline: number };
   };
   let fingerprint: string | null = null, uploaded = false, attempted = false;
@@ -54,7 +55,7 @@ export async function directStickerMain(readTitle: typeof readChatTitle, args: D
     checkDeadline();
     // Even an overdue token remains exclusive until its owner has disconnected
     // observers and unwound. A new execution never takes over an old nonce.
-    if (page.__whatsappCompanionDirectStickerInFlight) fail('in-flight');
+    if (page.__whatsappCompanionDirectStickerInFlight || page.__whatsappCompanionScheduledInFlight) fail('in-flight');
     token = { nonce: args.nonce, deadline };
     page.__whatsappCompanionDirectStickerInFlight = token;
     deadlineTimer = setTimeout(() => {

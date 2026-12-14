@@ -870,7 +870,7 @@ test('a file lost during preparation revokes final Send authorization', () => {
 
 test('sticker protocol handler is installed only on the controls session', () => {
   expect(controls().session.protocol.handle).toHaveBeenCalledWith('companion-sticker', expect.any(Function));
-  expect(remote().session.protocol.handle).not.toHaveBeenCalled();
+  expect(remote().session.protocol.handle.mock.calls.some(([scheme]) => scheme === 'companion-sticker')).toBe(false);
   expect(status().state.stickers.every(sticker => !('image' in sticker))).toBe(true);
 });
 

@@ -13,7 +13,7 @@ function messagesForKey(s: Snapshot, authorization = false) {
 }
 
 function snapshotFields(s: Snapshot) {
-  return [s.chatId, s.name, s.revision, s.activity, s.editRevision, s.conversationOpen, s.ready, s.atBottom, s.composing, s.focused, s.caretAtEnd, s.draft, s.draftIssue, s.stickerPreparation ?? null];
+  return [s.chatId, s.name, s.revision, s.activity, s.editRevision, s.conversationOpen, s.ready, s.atBottom, s.composing, s.focused, s.caretAtEnd, s.draft, s.draftIssue, s.stickerPreparation ?? null, s.recorderActive ?? false];
 }
 function suggestionFields(s: Snapshot) {
   return [s.chatId, s.name, s.revision, s.editRevision, s.conversationOpen, s.ready, s.composing, s.draft, s.draftIssue];

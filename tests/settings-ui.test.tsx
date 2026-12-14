@@ -250,12 +250,12 @@ async function providerPage(options: { keys?: Status['keys']; secure?: boolean; 
   return { action, publish: (change: Partial<Status>) => act(() => { current = { ...current, ...change }; draw(); }), current: () => current };
 }
 
-test('AI off has only the master switch, direct stickers, link confirmation and Reload; a failed optimistic change rolls back', async () => {
+test('AI off has the master switch, scheduling, direct stickers, link confirmation and Reload; a failed optimistic change rolls back', async () => {
   const current = status(); current.state.global.aiFeatures = false;
   const request = deferred(), action = vi.fn(() => request.promise);
   act(() => root.render(<Settings status={current} act={action} close={() => {}}/>));
   expect(host.querySelector('h1')?.textContent).toBe('Settings');
-  expect(host.querySelectorAll('input[type=checkbox]')).toHaveLength(3);
+  expect(host.querySelectorAll('input[type=checkbox]')).toHaveLength(4);
   expect(host.querySelector('nav')).toBeNull(); expect(host.textContent).not.toContain('All conversations');
   expect(host.textContent).not.toContain('Tag new stickers'); expect(findButton('Reload WhatsApp')).toBeDefined();
   const toggle = host.querySelector<HTMLInputElement>('input')!;
