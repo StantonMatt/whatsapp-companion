@@ -25,6 +25,8 @@
 - **Per-chat settings.** Give any chat its own reply and style settings.
 - **Tray.** Closing the window keeps WhatsApp connected in the tray, and the app can start at login.
 
+For short local automation jobs, the [optional Linux session launcher](linux/session/README.md) keeps Companion running between jobs.
+
 AI features are optional and off until you turn them on. Everything else works without them.
 
 <p align="center">
