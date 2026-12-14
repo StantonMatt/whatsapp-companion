@@ -31,13 +31,18 @@ export function ScheduleEditor({ status, act }: { status: Status; act: Act }) {
   const e = status.schedule!.editor!;
   const [text, setText] = useState(e.text), [date, setDate] = useState(dateValue(new Date(e.due ?? Date.now()+3600_000))), [time, setTime] = useState(timeValue(new Date(e.due ?? Date.now()+3600_000)));
   const [now, setNow] = useState(Date.now()), [error, setError] = useState(''), [busy, setBusy] = useState(false), [discard, setDiscard] = useState(false),[deleteConfirm,setDeleteConfirm]=useState(false);
+  const nativeBusy=Boolean(e.busy);
+  const locked=busy||nativeBusy;
   const deleteKeep=useRef<HTMLButtonElement>(null);
+  const editorPanel=useRef<HTMLElement>(null);
+  useEffect(()=>{
+    const panel = editorPanel.current;
+    if (panel && e.nativeError && !locked) panel.scrollTop = panel.scrollHeight;
+  },[e.nativeError, locked]);
   const voiceCard=useRef<VoiceCardHandle>(null),keepButton=useRef<HTMLButtonElement>(null);
   const [voiceDuration,setVoiceDuration]=useState(e.voice?.duration??e.file?.duration??0);
   const isVoice=Boolean(e.voice||e.file?.kind==='voice');
   const timeInput = useRef<HTMLInputElement>(null), fileInput = useRef<HTMLInputElement>(null);
-  const nativeBusy=Boolean(e.busy);
-  const locked=busy||nativeBusy;
   const due = new Date(`${date}T${time}`).getTime(), initial = useRef({ text: e.text, date, time, file: e.file?.id });
   const changed = Boolean(e.voice) || text !== initial.current.text || e.file?.id !== initial.current.file || date !== initial.current.date || time !== initial.current.time;
   const update = (nextText = text, nextDate = date, nextTime = time) => {
@@ -69,11 +74,12 @@ export function ScheduleEditor({ status, act }: { status: Status; act: Act }) {
   const hasNativeCopy=Boolean(replacing?.nativeKind&&replacing.native?.msgId&&['pending','failed'].includes(replacing.state));
   const route=scheduledRoute(isVoice?{kind:'voice'}:e.file,Number.isFinite(due)?due:undefined,{...(status.schedule?.nativeAvailability??unavailableNative()),count:Math.max(0,(status.schedule?.nativeAvailability?.count??0)-(hasNativeCopy?1:0))},now);
   const nativeRoute=route.route==='native'&&!e.nativeRefused;
-  const save=async(retryNative=false)=>{setBusy(true);if(isVoice)await voiceCard.current?.pause();try{await act({type:'scheduleSave',nonce:e.nonce,text,due,retryNative},result=>setError(result.error??''));}finally{setBusy(false);}};
-  if(e.deliveredAt)return <section className='schedule-editor' role='dialog' aria-label='Edit scheduled message'><p role='alert'>{nativeLabel('delivered').replace('{time}',new Date(e.deliveredAt).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'}))}</p><button onClick={()=>void act({type:'scheduleClose'})}>Close</button></section>;
+  // Bind the click to the preview. Main rechecks before replacing any scheduled copy.
+  const save=async(requireNative=nativeRoute)=>{setBusy(true);if(isVoice)await voiceCard.current?.pause();try{await act({type:'scheduleSave',nonce:e.nonce,text,due,requireNative},result=>setError(result.error??''));}finally{setBusy(false);}};
+  if(e.deliveredAt||e.originalSent)return <section className='schedule-editor' role='dialog' aria-label='Edit scheduled message'><p role='alert'>{e.deliveredAt?nativeLabel('delivered').replace('{time}',new Date(e.deliveredAt).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'})):nativeLabel('originalSent')}</p><button onClick={()=>void act({type:'scheduleClose'})}>Close</button></section>;
   if (!status.state.global.scheduledSend && status.state.global.scheduledNoticeSeen) return <div className="schedule-notice" role="dialog" aria-label="Scheduled messages"><h1>Scheduled messages</h1><p>Scheduled messages are paused.</p><div className="schedule-actions"><button onClick={()=>void act({type:'scheduleClose',text,due:Number.isFinite(due) ? due : undefined})}>Cancel</button><button className="primary" onClick={()=>void act({type:'scheduleEnable',enabled:true})}>Turn on</button></div></div>;
   if (!status.state.global.scheduledSend) return <ScheduleNotice status={status} act={act} cancel={()=>void act({type:'scheduleClose',text,due:Number.isFinite(due) ? due : undefined})} accept={()=>void act({type:'scheduleEnable',enabled:true})}/>;
-  return <section className={`schedule-editor ${e.jobId ? 'saved' : ''}`} role="dialog" aria-label={isVoice?e.jobId?'Edit scheduled voice message':'Schedule voice message':e.jobId ? 'Edit scheduled message' : 'Schedule message'} onDragOver={event=>event.preventDefault()} onDrop={event=>{event.preventDefault();void attach(event.dataTransfer.files);}} onPaste={event=>{if(event.clipboardData.files.length){event.preventDefault();void attach(event.clipboardData.files);}}}>
+  return <section ref={editorPanel} className={`schedule-editor ${e.jobId ? 'saved' : ''}`} role="dialog" aria-label={isVoice?e.jobId?'Edit scheduled voice message':'Schedule voice message':e.jobId ? 'Edit scheduled message' : 'Schedule message'} onDragOver={event=>event.preventDefault()} onDrop={event=>{event.preventDefault();void attach(event.dataTransfer.files);}} onPaste={event=>{if(event.clipboardData.files.length){event.preventDefault();void attach(event.clipboardData.files);}}}>
     <div className="schedule-editor-heading">{e.jobId && <button aria-label="Back" disabled={locked} onClick={close}><BackIcon/></button>}<h1>{isVoice?e.jobId?'Edit scheduled voice message':'Schedule voice message':e.jobId ? 'Edit scheduled message' : 'Schedule message'}</h1>{e.jobId&&e.native&&<button aria-label='Delete scheduled message' disabled={locked||!status.schedule?.connected} onClick={()=>setDeleteConfirm(true)}><svg width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='1.7'><path d='M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7'/></svg></button>}{!e.jobId && <button aria-label="Close" disabled={locked} onClick={close}>×</button>}</div>{e.jobId && <p className="hint">{e.destination.title}</p>}
     <fieldset className="schedule-inputs" disabled={locked}>
     {isVoice?<VoiceCard ref={voiceCard} editor={e} act={act} voiceInput={status.schedule?.voiceInput} onBusy={setBusy} onDuration={setVoiceDuration}/>:<>{e.file && <div className="schedule-file"><span aria-hidden="true">{e.file.kind==='image'?<img className="schedule-thumbnail" src={`companion-scheduled://preview/${e.file.id}`} alt=""/>:e.file.kind==='video'?'▷':'▧'}</span><span>{e.file.name}<small>{(e.file.size/1024/1024).toFixed(1)} MB · {e.file.kind}</small></span><button aria-label="Remove file" disabled={locked} onClick={()=>void act({type:'scheduleFile',remove:true})}>×</button></div>}
@@ -87,13 +93,14 @@ export function ScheduleEditor({ status, act }: { status: Status; act: Act }) {
     <p className={`schedule-readback ${validation ? 'invalid' : ''}`} role={validation ? 'alert' : undefined}>{validation || `${format(due)} · in ${due-now<3600_000?`${Math.ceil((due-now)/60_000)} min`:`${Math.round((due-now)/3600_000)} h`} · ${zone}`}</p>
     </fieldset>
     <div className={`schedule-route ${nativeRoute?'native':''}`} role='status'><RouteIcon route={nativeRoute?'cloud':'local'}/><div><span><b>{nativeLabel(nativeRoute?'whatsapp':'companion').split(' · ')[0]}</b> · {nativeLabel(nativeRoute?'whatsapp':'companion').split(' · ')[1]}</span>{route.reason&&(!e.nativeRefused||Boolean(e.nativeError))&&<small>{nativeLabel(route.reason)}</small>}</div></div>
-    {e.nativeError&&<div className='schedule-native-error' role='alert'><b>{nativeLabel('refused')}</b><p>{status.schedule?.nativeAvailability?.count===30?nativeLabel('refusedLimit'):nativeLabel('refusedReason')}</p>{e.nativeRetry&&<button disabled={locked||Boolean(validation)} onClick={()=>void save(true)}>{nativeLabel('retry')}</button>}</div>}
+    {replacing?.native?.cancelling&&replacing.reason&&<p role="alert" className="invalid">{replacing.reason}</p>}
+    {e.nativeError&&<div className='schedule-native-error' role='alert'><b>{nativeLabel('refused')}</b><p>{status.schedule?.nativeAvailability?.count===30?nativeLabel('refusedLimit'):nativeLabel(e.nativeError)}</p>{e.nativeRetry&&<button disabled={locked||Boolean(validation)} onClick={()=>void save(true)}>{nativeLabel('retry')}</button>}</div>}
     {error && <p role="alert" className="invalid">{error}</p>}
     {deleteConfirm?<div role='alert'><p>{nativeLabel('delete')}</p><div className='schedule-actions'><button ref={deleteKeep} onClick={()=>setDeleteConfirm(false)}>Keep</button><button className='danger' disabled={locked} onClick={async()=>{setBusy(true);try{await act({type:'scheduleJob',id:e.jobId!,operation:'discard'},result=>setError(result.error??''));}finally{setBusy(false);}}}>Delete</button></div></div>:discard ? <div role="alert"><p>{isVoice?'Discard this voice message?':'Discard changes?'}</p><div className="schedule-actions"><button ref={keepButton} onClick={()=>setDiscard(false)}>{isVoice?'Keep':'Keep editing'}</button><button onClick={()=>void act({type:'scheduleClose',discard:true})}>Discard</button></div></div> : <div className="schedule-actions"><button disabled={locked} onClick={close}>Cancel</button><button className="primary" disabled={locked || Boolean(validation) || (!text.trim()&&!e.file&&(!isVoice||voiceDuration<1))} onClick={()=>void save()}>{nativeBusy&&<span className='schedule-spinner' aria-hidden='true'/>}{nativeBusy?(e.jobId?nativeLabel('saving'):nativeLabel('scheduling')):e.nativeRefused?nativeLabel('withCompanion'):e.jobId?'Save':'Schedule'}</button></div>}{e.jobId&&!e.native&&<button className="reset-link" disabled={locked || (!text.trim()&&!e.file&&(!isVoice||voiceDuration<1))} onClick={async()=>{setBusy(true);try { if(isVoice)await voiceCard.current?.pause(); await act({type:'scheduleSave',nonce:e.nonce,text,due:Number.isFinite(due)?due:e.due!,sendNow:true},result=>setError(result.error??'')); } finally {setBusy(false);}}}>Send now</button>}
   </section>;
 }
 function jobLabel(job: ScheduledJob, enabled: boolean) {
-  if(job.route==='native'&&job.state==='failed')return nativeLabel('notScheduled');
+  if(job.route==='native'&&job.state==='failed')return job.native?.cancelling&&job.reason?job.reason:nativeLabel('notScheduled');
   if(job.route==='native'&&job.state==='pending')return new Date(job.due).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'});
   if(job.route==='native'&&job.state==='waiting-whatsapp')return 'Waiting for WhatsApp';
   if (job.state === 'attempting') return 'Sending…';

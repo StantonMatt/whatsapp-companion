@@ -64,9 +64,9 @@ export async function nativeScheduledMain(args: NativeArguments) {
       const rows:any[]=await wait(table.getScheduledMsgRevealKeyTable().all());
       // Real reveal-key rows carry the original msgId. Presence must not depend
       // on loaded Chat models or decryptable display data; export only booleans.
-      if(args.cancelling.length&&rows.some(r=>typeof r?.msgId!=='string'||!r.msgId||r.msgId.length>300))throw Error('shape');
-      const presence=Object.fromEntries(args.cancelling.map(msgId=>[msgId,rows.some(r=>r.msgId===msgId)]));
-      const ids=[...new Set(rows.filter(r=>(r.status==='PENDING'||r.status==='FAILED')&&r.scheduledTimestampS>0&&r.isAssociationChild!==true).map(r=>r.chatId))];
+      const incomplete=args.cancelling.length&&rows.some(r=>typeof r?.msgId!=='string'||!r.msgId||r.msgId.length>300);
+      const presence=incomplete?{}:Object.fromEntries(args.cancelling.map(msgId=>[msgId,rows.some(r=>r.msgId===msgId)]));
+      const ids=[...new Set(rows.filter(r=>(r?.status==='PENDING'||r?.status==='FAILED')&&r.scheduledTimestampS>0&&r.isAssociationChild!==true).map(r=>r.chatId))];
       const items:any[]=[];
       for(const id of ids){
         const model=chats.get(id)??chats.get(wid.createWid(id));if(!model)continue;

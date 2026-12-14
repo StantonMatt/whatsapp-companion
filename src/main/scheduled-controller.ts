@@ -65,7 +65,17 @@ export class ScheduledController {
         return parsed.outcome === 'not-sent' && Date.now() >= expires ? { ...parsed, code: 'expired' } : parsed;
       }
     });
-    this.native=new NativeScheduled({read:()=>host.store.state,update:change=>this.update(change),durable:()=>!host.store.durabilityWarning,execute:script=>host.execute(script),enabled:()=>this.queue.enabled(),connected:()=>host.ready(),blocked:()=>host.blocked(),publish:()=>host.publish(),removeFile:job=>{if(!host.store.durabilityWarning)void this.files.remove(job.file);},fatal:()=>this.queue.disable('Scheduled messages paused after an account warning or logout.')});
+    this.native=new NativeScheduled({read:()=>host.store.state,update:change=>this.update(change),durable:()=>!host.store.durabilityWarning,execute:script=>host.execute(script),enabled:()=>this.queue.enabled(),connected:()=>host.ready(),blocked:()=>host.blocked(),publish:()=>{
+      const editor=this.queue.runtime.editor;
+      if(editor?.jobId&&this.native.originalSent(editor.jobId))editor.originalSent=true;
+      host.publish();
+    },removeFile:job=>{
+      const file=job.file;
+      if(!file||host.store.durabilityWarning||this.stored(file))return;
+      if(job.native?.cancelling&&(this.queue.runtime.editor?.file?.id===file.id||this.savedDraft?.editor.file?.id===file.id||
+        [...this.drafts.values()].some(d=>d.editor.file?.id===file.id)||[...this.voices.drafts.values()].some(d=>d.file?.id===file.id)))return;
+      void this.files.remove(file);
+    },fatal:()=>this.queue.disable('Scheduled messages paused after an account warning or logout.')});
   }
   private pollNative = async () => {
     if(this.closed)return;
@@ -124,7 +134,7 @@ export class ScheduledController {
     if (id) {
       const job = this.jobs.find(j => j.id === id);
       if (!job || ['attempting','sent'].includes(job.state)) throw new Error('This message cannot be edited.');
-      if(job.route==='native'){await this.native.refresh(job.destination);if(!this.native.availability.connected)throw Error('Needs WhatsApp connected');if((job as {editable?:boolean}).editable===false)throw Error('Edit it on your phone');}
+      if(job.route==='native'){await this.native.refresh(job.destination);if(this.native.originalSent(id))throw Error('WhatsApp already sent the original message.');if(!this.native.availability.connected)throw Error('Needs WhatsApp connected');if((job as {editable?:boolean}).editable===false)throw Error('Edit it on your phone');}
       else this.queue.hold(id, true);
       this.queue.runtime.editor = { nonce: randomUUID(), destination: job.destination, fingerprint: job.fingerprint, text: job.text, file: job.file, due: job.due, jobId: id, native:job.route==='native', nativeRefused:job.route==='native'&&job.state==='failed' };
     } else {
@@ -212,22 +222,22 @@ export class ScheduledController {
         e.busy=true; this.host.publish();
         try {
           await this.native.refresh(e.destination);
-          if(e.native&&e.jobId){const current=this.jobs.find(j=>j.id===e.jobId);if(current?.state==='sent'){e.deliveredAt=current.sentAt;throw Error('WhatsApp already sent this message. Your changes weren’t saved.');}if(!current)throw Error('This scheduled message was removed in WhatsApp. Your changes weren’t saved.');if('editable' in current&&current.editable===false)throw Error('Edit it on your phone');}
+          if(e.native&&e.jobId){const current=this.jobs.find(j=>j.id===e.jobId);if(e.originalSent||current?.state==='sent'){e.deliveredAt=current?.sentAt;throw Error('WhatsApp already sent this message. Your changes weren’t saved.');}if(!current)throw Error('This scheduled message was removed in WhatsApp. Your changes weren’t saved.');if('editable' in current&&current.editable===false)throw Error('Edit it on your phone');}
           if(action.sendNow&&old?.route==='native')throw Error('WhatsApp items cannot be sent now.');
           const nativeCopy=this.native.jobs.find(j=>j.id===old?.id);
           const hasNativeCopy=Boolean(nativeCopy?.nativeKind&&nativeCopy.native?.msgId&&['pending','failed'].includes(nativeCopy.state));
           const route=action.sendNow?{route:'local' as const}:scheduledRoute(e.voice?{kind:'voice'}:e.file,job.due,{...this.native.availability,count:Math.max(0,this.native.availability.count-(hasNativeCopy?1:0))});
-          if(action.retryNative&&route.route!=='native'){
-            e.nativeRefused=true;e.nativeError='WhatsApp scheduling isn’t available for this message.';e.nativeRetry=true;
+          if(action.requireNative&&route.route!=='native'){
+            e.nativeRefused=true;e.nativeError='routeChanged';e.nativeRetry=true;
             return true;
           }
-          const useNative=route.route==='native'&&(!e.nativeRefused||action.retryNative);
+          const useNative=route.route==='native'&&(!e.nativeRefused||action.requireNative);
           if(!useNative)this.queue.validateSave(job,Boolean(e.jobId)&&old?.route!=='native',action.sendNow,old?.route==='native'?old.id:undefined);
           if(useNative)this.native.validateIntent(job);
           if(old?.route==='native'){e.text=job.text;e.due=job.due;await this.native.remove(old,true,job);}
           if(useNative){
             const nativeJob=await this.native.schedule({...job,id:old?.id??job.id,fingerprint:this.native.fingerprint||job.fingerprint},job.file?this.files.grant(job.file):undefined);
-            if(nativeJob.state==='failed'&&!e.jobId){e.nativeError='WhatsApp didn’t accept it.';e.nativeRefused=true;e.nativeRetry=this.native.availability.count<30;e.nativeIntentId=nativeJob.id;return true;}
+            if(nativeJob.state==='failed'&&!e.jobId){e.nativeError='refusedReason';e.nativeRefused=true;e.nativeRetry=this.native.availability.count<30;e.nativeIntentId=nativeJob.id;return true;}
             if(!e.jobId){
               e.nativeRefused=false;delete e.nativeError;delete e.nativeIntentId;
               this.savedDraft={id:nativeJob.id,editor:{...e,busy:false,text:action.text,due:action.due},original:this.currentDraft};

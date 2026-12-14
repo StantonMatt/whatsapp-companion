@@ -15,6 +15,9 @@ export class NativeScheduled {
   private owned=new Map<string,ScheduledJob>();
   private ids=new Map<string,string>();
   private sent=new Map<string,NativeListJob>();
+  // After restart we know the original was sent, but not its text or send time.
+  private deliveredEdits=new Set<string>();
+  originalSent(id:string){return this.deliveredEdits.has(id);}
   private cancelInFlight=new Set<string>();
   private refreshing?:Promise<void>;
   busy=false;
@@ -42,11 +45,17 @@ export class NativeScheduled {
   }
   private async readSnapshot(destination?:ScheduleDestination){
     try{
-      const receipts=this.host.read().scheduled.flatMap(j=>j.route==='native'&&j.native?[j.native.nonce]:[]);
-      const cancelling=this.host.read().scheduled.flatMap(j=>j.route==='native'&&j.native?.cancelling&&j.native.msgId?[j.native.msgId]:[]),enabled=this.host.enabled();
+      const intents=this.host.read().scheduled.filter(j=>j.route==='native'&&j.native);
+      const receipts=intents.map(j=>j.native!.nonce),enabled=this.host.enabled();
+      // After a restart the edit is the only surviving link to the original.
+      // Give those IDs priority within the page's 1,000-message watch limit.
+      const watched=new Map<string,string>();
+      for(const j of intents)if(j.native!.cancelling&&j.native!.msgId)watched.set(j.native!.msgId,j.destination.wid);
+      const cancelling=[...watched.keys()];
+      for(const [id,j] of this.known)if(watched.size<1000&&!watched.has(id))watched.set(id,j.destination.wid);
       // A snapshot begun before/during invocation cannot prove its receipt was lost.
       const recoverable=new Set(receipts.filter(nonce=>!this.cancelInFlight.has(nonce)));
-      const parsed=nativeSnapshotSchema.safeParse(await this.call({phase:'snapshot',destination,enabled,receipts,cancelling,watched:[...this.known.values()].flatMap(j=>j.native?.msgId?[{msgId:j.native.msgId,wid:j.destination.wid}]:[])}));
+      const parsed=nativeSnapshotSchema.safeParse(await this.call({phase:'snapshot',destination,enabled,receipts,cancelling,watched:Array.from(watched,([msgId,wid])=>({msgId,wid}))}));
       if(!parsed.success){this.availability=unavailableNative();return;}
       const snapshot=parsed.data;this.fingerprint=snapshot.fingerprint;this.availability={...snapshot.availability,connected:snapshot.availability.connected&&this.host.connected(),healthy:snapshot.availability.healthy&&!this.host.blocked()};this.loggedOut=snapshot.loggedOut;
       if(snapshot.loggedOut){this.snapshot=undefined;this.availability.connected=false;return;}
@@ -59,16 +68,24 @@ export class NativeScheduled {
       for(const job of this.host.read().scheduled.filter(j=>j.route==='native'&&j.native)){
         if(job.native!.cancelling){
           const receipt=snapshot.receipts[job.native!.nonce];
-          const present=snapshot.presence[job.native!.msgId??''],visible=snapshot.items.some(i=>i.msgId===job.native!.msgId);
+          const msgId=job.native!.msgId;
+          if(!msgId)continue;
+          const present=snapshot.presence[msgId],visible=snapshot.items.some(i=>i.msgId===msgId);
           const lost=enabled&&!receipt&&recoverable.has(job.native!.nonce)&&!this.cancelInFlight.has(job.native!.nonce);
-          if(this.sent.has(job.id))this.host.update(s=>{s.scheduled=s.scheduled.filter(j=>j.id!==job.id);});
-          else if((receipt?.done&&receipt.accepted===true||lost)&&present===false){
-            if(job.native!.msgId){this.owned.delete(job.native!.msgId);this.known.delete(job.native!.msgId);}
-            // A lost receipt cannot distinguish cancellation from delivery: keep
-            // the edit neverInvoked so only an explicit Save can schedule it.
-            this.host.update(s=>{s.scheduled=s.scheduled.filter(j=>j.id!==job.id);s.scheduled.push(this.recovery(job));});
-          }else if((receipt?.done&&receipt.accepted===false||lost)&&present===true&&visible){
-            this.host.update(s=>{s.scheduled=s.scheduled.filter(j=>j.id!==job.id);});
+          // The persisted text belongs to the replacement. Never put it in Sent.
+          const delivered=watched.get(msgId)===job.destination.wid&&snapshot.delivered.includes(msgId);
+          if(this.sent.has(job.id)||delivered&&!visible){
+            if(!this.sent.has(job.id))this.deliveredEdits.add(job.id);
+            this.dropEdit(job);
+          }else if((receipt?.done&&receipt.accepted===true||lost)&&present===false&&!visible){
+            this.owned.delete(msgId);this.known.delete(msgId);
+            // The chat model can load later than the schedule. Keep checking
+            // the original until delivery is confirmed or the user acts.
+            if(lost&&job.native!.neverInvoked)continue;
+            const edit=this.recovery(job,lost);
+            this.host.update(s=>{s.scheduled=s.scheduled.filter(j=>j.id!==job.id);s.scheduled.push(edit);});
+          }else if((receipt?.done&&receipt.accepted===false||lost)&&present===true&&visible&&!delivered){
+            this.dropEdit(job);
           }
           continue;
         }
@@ -94,15 +111,21 @@ export class NativeScheduled {
     }catch{this.availability={...this.availability,healthy:false,connected:this.host.connected()};}
     finally{this.host.publish();}
   }
+  private dropEdit(job:ScheduledJob){
+    this.host.update(s=>{s.scheduled=s.scheduled.filter(j=>j.id!==job.id);});
+    if(job.file&&!this.files.some(f=>f.id===job.file!.id))this.host.removeFile?.(job);
+  }
   validateIntent(job:ScheduledJob){
     const {nativeKind:_kind,editable:_editable,...saved}=job as NativeListJob;
     const intent=scheduledJobSchema.parse({...saved,route:'native',state:'waiting-whatsapp',native:{nonce:randomUUID(),baseline:[]}});
     if(this.host.read().scheduled.filter(j=>j.id!==job.id).length>=200)throw Error('The scheduled message queue is full.');
     return intent;
   }
-  private recovery(job:ScheduledJob):ScheduledJob {
+  private recovery(job:ScheduledJob,lost=false):ScheduledJob {
     const {nativeKind:_kind,editable:_editable,...saved}=job as NativeListJob;
-    return {...saved,route:'native',state:'failed',native:{nonce:randomUUID(),baseline:[],settled:true,neverInvoked:true},reason:'Removed from WhatsApp. Save to finish scheduling.'};
+    const native=lost?job.native!:{nonce:randomUUID(),baseline:[]};
+    const reason=lost?'The original may have been sent. Check the chat before scheduling again.':'Removed from WhatsApp. Save to finish scheduling.';
+    return {...saved,route:'native',state:'failed',native:{...native,settled:true,neverInvoked:true},reason};
   }
   async schedule(job:ScheduledJob,url?:string){
     if(this.busy||this.host.blocked()||!this.host.enabled())throw Error('Another scheduled operation is in progress.');
@@ -138,16 +161,19 @@ export class NativeScheduled {
   }
   async remove(job:ScheduledJob, retainIntent=false, replacement:ScheduledJob=job){
     if(job.state==='sent'){this.sent.delete(job.id);this.host.publish();return;}
-    const neverInvoked=this.host.read().scheduled.find(j=>j.id===job.id&&j.route==='native')?.native?.neverInvoked;
-    if(neverInvoked){if(retainIntent)return;this.host.update(s=>{s.scheduled=s.scheduled.filter(j=>j.id!==job.id);});this.host.publish();return;}
+    const saved=this.host.read().scheduled.find(j=>j.id===job.id&&j.route==='native')?.native;
+    if(saved?.neverInvoked&&!saved.cancelling){if(retainIntent)return;this.host.update(s=>{s.scheduled=s.scheduled.filter(j=>j.id!==job.id);});this.host.publish();return;}
     if(!this.host.connected()||this.loggedOut||!this.availability.connected)throw Error('Needs WhatsApp connected');
     await this.refresh(job.destination);
     if(!this.availability.healthy)throw Error('WhatsApp scheduling isn’t available right now.');
     const intent=this.host.read().scheduled.find(j=>j.id===job.id&&j.route==='native');
     const current=this.jobs.find(j=>j.id===job.id);
-    if(current?.state==='sent')throw Error('WhatsApp already sent this message. Your changes weren’t saved.');
+    if(current?.state==='sent'||this.originalSent(job.id))throw Error('WhatsApp already sent this message. Your changes weren’t saved.');
+    if(intent?.native?.cancelling){
+      const id=intent.native.msgId;
+      if(!intent.native.neverInvoked||!id||!this.availability.connected||this.snapshot?.presence[id]!==false||this.snapshot.items.some(i=>i.msgId===id))throw Error('Waiting for WhatsApp to remove it. Your edit is saved; try Save again after it finishes.');
+    }
     if(intent?.native?.neverInvoked){if(retainIntent)return;this.host.update(s=>{s.scheduled=s.scheduled.filter(j=>j.id!==job.id);});this.host.publish();return;}
-    if(intent?.native?.cancelling)throw Error('Waiting for WhatsApp to remove it. Your edit is saved; try Save again after it finishes.');
     const msgId=current?.native?.msgId??job.native?.msgId;
     if(msgId&&!this.snapshot?.items.some(i=>i.msgId===msgId))throw Error('This scheduled message was removed in WhatsApp. Your changes weren’t saved.');
     if(intent&&!intent.native?.settled)throw Error('Waiting for WhatsApp');
@@ -176,5 +202,5 @@ export class NativeScheduled {
     this.host.update(s=>{s.scheduled=s.scheduled.filter(j=>j.id!==job.id);if(retainIntent)s.scheduled.push(this.recovery(replacement));});
     this.sent.delete(job.id);this.host.publish();
   }
-  forgetSent(){this.sent.clear();}
+  forgetSent(){this.sent.clear();this.deliveredEdits.clear();}
 }

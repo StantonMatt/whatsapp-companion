@@ -80,4 +80,8 @@ test.each(['disabled','failed read','incomplete rows'])('cancellation presence s
  if(condition==='failed read')vi.spyOn(page.require('WAWebSchemaScheduledMsgRevealKey'),'getScheduledMsgRevealKeyTable').mockReturnValue({all:async()=>{throw Error('Store unavailable');}});
  if(condition==='incomplete rows')vi.spyOn(page.require('WAWebSchemaScheduledMsgRevealKey'),'getScheduledMsgRevealKeyTable').mockReturnValue({all:async()=>[{chatId:destination.wid,status:'PENDING',scheduledTimestampS:Date.now()/1000+3600,revealKey:'SECRET_MUST_NOT_CROSS_IPC'}]});
  const result=await snapshot({cancelling:[msgId],enabled:condition!=='disabled'});expect(result.presence).toEqual({});expect(JSON.stringify(result)).not.toContain('SECRET');
+ if(condition==='incomplete rows'){
+  expect(result.availability.healthy).toBe(true);
+  expect(result.items.map((item:any)=>item.msgId)).toEqual([msgId]);
+ }
 });

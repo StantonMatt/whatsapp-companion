@@ -302,7 +302,11 @@ async function start() {
     const controlsX = shieldPanel?.x ?? (panel === 'chat' || schedulingRight ? width - panelWidth : rail);
     controls.setBounds(shieldExpanded ? { x: controlsX, y: 0, width: width - controlsX, height } : { x: controlsX, y: 0, width: panelWidth, height });
     if (scheduler?.queue.runtime.sending) controls.setBounds({ x: 0, y: 0, width, height });
-    else if (panel === 'schedule-compose' && !scheduler?.queue.runtime.editor?.jobId) controls.setBounds({ x: width - panelWidth - 16, y: Math.max(0, height - (scheduler?.queue.runtime.editor?.file ? 720 : 670)), width: panelWidth, height: Math.min(scheduler?.queue.runtime.editor?.file ? 640 : 570, height - 80) });
+    else if (panel === 'schedule-compose' && !scheduler?.queue.runtime.editor?.jobId) {
+      const editor = scheduler?.queue.runtime.editor;
+      const panelHeight = (editor?.file ? 640 : 570) + (editor?.nativeError ? 140 : 0);
+      controls.setBounds({ x: width - panelWidth - 16, y: Math.max(0, height - panelHeight - (editor?.file ? 80 : 100)), width: panelWidth, height: Math.min(panelHeight, height - 80) });
+    }
     else if (!panel && (scheduler?.queue.runtime.countdown || scheduler?.queue.runtime.notice)) controls.setBounds({ x: Math.max(rail, width - 560), y: height - 100, width: Math.min(544, width - rail), height: 80 });
     controls.setVisible(panel !== null || shieldPanel !== null || Boolean(scheduler?.queue.runtime.sending || scheduler?.queue.runtime.countdown || scheduler?.queue.runtime.notice));
     syncChrome();
