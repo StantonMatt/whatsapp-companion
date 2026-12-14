@@ -4,6 +4,7 @@ import { decodeStickerTagFrames, tagImagesSchema } from './sticker-tag-images';
 import { applyStickerGroupAction } from '../core/sticker-groups';
 import { app, BrowserWindow, WebContentsView, ipcMain, session, protocol, dialog, shell, Menu, powerMonitor } from 'electron';
 import { join, resolve, isAbsolute } from 'node:path';
+import { writeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
@@ -1063,7 +1064,9 @@ async function start() {
     if (!win.isDestroyed()) win.close(); else destroyViews();
   };
   win.on('closed', () => { beginClosing(); destroyViews(); });
-  app.on('second-instance', showWindow);
+  app.on('second-instance', (_event, argv = []) => {
+    if (!argv.includes('--companion-background')) showWindow();
+  });
   app.on('activate', () => {
     // macOS activates once at launch. Later Dock clicks must work even while
     // the remote navigation is still pending.
@@ -1074,7 +1077,14 @@ async function start() {
   win.on('session-end', () => closeWindow?.());
   // Electron emits a cancelable event here; its typings omit that argument.
   powerMonitor.on('shutdown', (event?: Electron.Event) => { event?.preventDefault(); closeWindow?.(); });
+  // The optional Linux launcher owns the other end. No renderer or page
+  // can request a session. Reopening the app revokes a background session.
+  const reportHidden = () => {
+    if (process.platform !== 'linux' || process.env.COMPANION_LAUNCHER_PID !== String(process.ppid)) return;
+    try { writeSync(5, win.isVisible() ? 'V' : 'H'); } catch { /* Launcher disconnected. */ }
+  };
   const recordVisibility = () => {
+    reportHidden();
     const visible = !win.isDestroyed() && win.isVisible() && !win.isMinimized();
     startupDiagnostics.record('visibility', { visible });
     if (!visible) startupWatchdog.resetObservations();

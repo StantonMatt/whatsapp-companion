@@ -17,6 +17,7 @@
     "test:desktop": "npm run build && node scripts/desktop-test.mjs",
     "icons:export": "node scripts/export-icons.mjs",
     "package:linux": "npm run build && electron-builder --linux AppImage",
+    "package:session": "npm run package:dir -- --publish never && esbuild linux/session/launcher.mjs --bundle --platform=node --target=node22 --outfile=release/launcher.cjs",
     "package:dir": "npm run build && electron-builder --dir",
     "package:win": "npm run build && electron-builder --win nsis",
     "package:mac": "npm run build && electron-builder --mac dmg"
@@ -71,6 +72,7 @@
     "esbuild": "^0.28.2",
     "jsdom": "^29.1.1",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.2"
+    "vitest": "^5.0.2",
+    "ws": "^8.23.2"
   }
 }
