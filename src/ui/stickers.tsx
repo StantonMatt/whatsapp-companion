@@ -16,6 +16,7 @@ const locationMessages = {
 };
 const noEditor = (send: StickerSend) => send.state === 'failed' && send.reason === 'editor-unavailable' && send.sent === 'not-sent';
 const sendMessage = (send: StickerSend) => send.state === 'missing' ? 'WhatsApp doesn’t have the animated version loaded.'
+  : send.reason === 'sound-unavailable' && send.sent === 'not-sent' ? 'WhatsApp couldn’t use this sound. Nothing was sent. Open the original sticker in WhatsApp or check Favorites.'
   : send.reason === 'draft' && send.detail === 'draft-appeared' && send.sent === 'unknown' ? 'Couldn’t confirm the sticker was sent. Check the chat before sending again.'
   : send.reason === 'draft' ? 'Send or clear your draft first, then send the sticker.'
   : noEditor(send) ? 'WhatsApp didn’t open its sticker editor. Nothing was sent.'
@@ -26,7 +27,7 @@ const sendMessage = (send: StickerSend) => send.state === 'missing' ? 'WhatsApp 
 // A result that may have been sent never offers one.
 const offer = (send: StickerSend) => send.state === 'missing' ? { label: 'Send still', primary: true, still: true }
   : noEditor(send) ? { label: 'Try again', primary: false, still: send.route === 'maker' && send.animated } : null;
-const announcement = (send: StickerSend) => inFlight(send) ? 'Sending sticker…' : send.reason === 'draft' ? sendMessage(send) : ({
+const announcement = (send: StickerSend) => inFlight(send) ? 'Sending sticker…' : send.reason === 'draft' || send.reason === 'sound-unavailable' ? sendMessage(send) : ({
   sent: `Sent to ${send.name}`, missing: 'Animated version not loaded. Send still?', cancelled: 'Cancelled',
   failed: noEditor(send) ? 'WhatsApp didn’t open its sticker editor' : send.sent === 'not-sent' ? 'Nothing was sent' : send.sent === 'confirmed' ? 'Sticker sent' : 'Couldn’t confirm the sticker was sent'
 } as Record<StickerSend['state'], string>)[send.state];

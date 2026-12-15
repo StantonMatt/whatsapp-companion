@@ -2497,3 +2497,14 @@ test('scheduled long press suppresses only its own pointer click and cancellatio
     arm(); const otherPointer = event('click', send, 8); nav['scheduleEntry'](otherPointer as unknown as Event); expect(otherPointer.preventDefault).not.toHaveBeenCalled();
   } finally { nav.stop(); }
 });
+
+test('sticker discovery takes a source only from its own message, before the row is reused', async () => {
+  mockStickerData();
+  document.body.innerHTML = '<div id="main"><div data-id="false_123@c.us_ITEM"><div data-testid="quoted-message"></div></div></div>';
+  const row = document.querySelector<HTMLElement>('[data-id]')!;
+  row.prepend(stickerImage(1)); row.querySelector('div')!.append(stickerImage(2));
+  const events: RemoteEvent[] = [], connector = new DomConnector(document, event => events.push(event));
+  const reading = connector['indexStickers'](); row.dataset.id = 'false_123@c.us_OTHER'; await reading;
+  expect(events).toEqual([{ type: 'sticker', image: 'data:image/webp;base64,AQID', source: 'false_123@c.us_ITEM' },
+    { type: 'sticker', image: 'data:image/webp;base64,AQID' }]);
+});

@@ -172,9 +172,9 @@ Favorites are **not assumed inaccessible**: click the star and wait. Only observ
 
 ### Sending
 
-- With a provably empty composer, static indexed stickers send through **Attach → New sticker**, even when the original is no longer loaded.
-- With a draft or uncertain composer, static stickers use the native picker and leave the draft untouched; if missing, send or clear your draft first.
-- With direct sending off, animated stickers look up the byte-identical original to preserve animation. If it is missing, **Try again** starts a fresh animated lookup, or **Send still** explicitly uses the maker and loses animation, requiring an empty composer. With direct sending off, the maker re-encodes indexed stickers and explicit Send still flattens animations.
+- With a provably empty composer, static stickers without sound send through **Attach → New sticker**, even when the original is no longer loaded.
+- With a draft or uncertain composer, static stickers without sound use the native picker and leave the draft untouched. If missing, send or clear your draft first.
+- With direct sending off, animated stickers without sound look up the byte-identical original to preserve animation. If it is missing, **Try again** starts a fresh animated lookup, or **Send still** explicitly uses the maker and loses animation, requiring an empty composer. With direct sending off, the maker re-encodes indexed stickers and explicit Send still flattens animations.
 - These native routes do not automatically switch routes or capture/restore drafts.
 - One send runs at a time. You can cancel while finding or preparing; changing chats, closing the panel or reloading also revokes preparation.
 - During maker ownership, a visual shield blocks pointer input, keyboard/paste/IME input is blocked and focus stays on the local controls. If a draft appears, automation stops without closing or discarding the editor; check the chat before retrying if Send may have activated.
@@ -182,13 +182,19 @@ Favorites are **not assumed inaccessible**: click the star and wait. Only observ
 - Lookup-owned pickers and maker editors close afterwards when safe; a picker you already had open stays open.
 - Stable picker categories finish promptly; loading categories are revisited up to a 15-second total lookup cap. Maker preparation takes at most five seconds and outgoing-message confirmation at most four seconds, followed by teardown.
 
+### Stickers with sound
+
+Choose the sticker in the library as usual. By default, Companion looks for the identical sticker with a sound badge in WhatsApp’s picker. With **Send stickers directly (experimental)** enabled, Companion first checks WhatsApp’s loaded media, the original message, Favorites and Recents. If that lookup finds no matching track, the send stops. The animation and audio travel in one sticker message.
+
+This also works for earlier captures that still have a sound reference. If WhatsApp cannot find the track, open the original sticker in a chat or in Favorites to let Companion see it again. The audio must still be available in WhatsApp and allowed for the destination. Companion never substitutes a silent image, offers **Send still** or sends a separate voice note for a linked sticker. This includes when direct sending is off or rate limited.
+
 ### Direct sending (experimental)
 
 Enable **Send stickers directly (experimental)** in global Settings to send any indexed static or animated sticker from its original stored WebP, with drafts untouched and no picker, sticker editor or shield. It is **off by default**.
 
 - Unofficial use of WhatsApp internals may break with WhatsApp updates and carries some account risk. The guards below do not eliminate that risk.
-- Missing/incompatible modules fall back to the existing native route only before upload or send starts. An uncertain attempt never falls back or retries; check the chat before choosing another send.
-- Direct mode allows at most 10 page-side send invocations per rolling 60 seconds; the next sticker immediately uses the normal maker/picker route without queuing.
+- Missing or incompatible modules allow a fallback to the native route only before upload or send starts. An uncertain attempt never falls back or retries. Check the chat before choosing another send.
+- Direct mode allows at most 10 page-side send invocations per rolling 60 seconds. The next sticker immediately uses the normal maker/picker route without queuing.
 - It turns itself off if WhatsApp shows a QR/link-device or logout screen, displays an account warning, a dispatched direct send errors or remains unknown, or module shapes change after a successful direct send in this app session. Settings shows the saved reason. After resolving the issue, turn the toggle back on to clear the reason and re-enable direct sending.
 - Turning the setting off immediately prevents new direct sends; an already dispatched attempt still reports its outcome.
 
@@ -203,7 +209,7 @@ In Stickers, choose Edit to delete: select stickers with their circles, then use
 - Sticker discovery recognizes loaded images marked as stickers (English/Spanish/Portuguese hints and test IDs) and accepts blob/data WebP sources up to 1 MiB (including larger animated favorites).
 - The library retains at most 2,000 stickers / 1 GiB of original WebP blob bytes (backups and temporary files excluded). The Stickers hint line reports capacity or save failures.
 - Search terms survive recents changes and duplicate observation. Future discoveries need their own terms.
-- Byte-identical stickers share identity. Near-identical re-encodings are suppressed using their first-frame appearance, retaining the existing entry and its search terms. A static copy matching an animated entry's first frame is also suppressed; an incoming animation is always kept separate from static entries. This approximate comparison can miss some copies or treat very similar images as duplicates; it does not remove existing library entries.
+- Byte-identical stickers share identity. Stickers with a sound link are kept separate even when their images look identical. For silent stickers, near-identical re-encodings are suppressed using their first-frame appearance, retaining the existing entry and its search terms. A static copy matching an animated entry's first frame is also suppressed. An incoming animation is always kept separate from static entries. This approximate comparison can miss some copies or treat very similar images as duplicates. It preserves existing library entries.
 - Each image decode waits at most two seconds. Close/Quit allows at most three seconds for indexing before saving remaining observations by exact hash, so a stalled decoder cannot prevent closing.
 
 ### Tagging with AI

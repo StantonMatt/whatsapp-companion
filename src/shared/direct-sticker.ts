@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { MAX_STICKER_BYTES } from './sticker-limits';
-import type { Snapshot } from './model';
+import { soundSourceSchema, type Snapshot } from './model';
 import { readChatTitle } from './chat-title';
 
 export const DIRECT_SHAPE = 'direct-v1:active-get:upload-qpl:key:ephemeral:send-tuple';
@@ -10,7 +10,7 @@ export const directDestinationSchema = z.object({
 }).strict().refine(d => d.type === (d.wid.endsWith('@lid') ? 'lid' : d.wid.endsWith('@g.us') ? 'group' : 'user'));
 export type DirectDestination = z.infer<typeof directDestinationSchema>;
 const fingerprintSchema = z.string().max(180).regex(/^direct-v1:active-get:upload-qpl:key:ephemeral:send-tuple\|\d+(?:\.\d+){2,}$/);
-export const directFailureSchema = z.enum(['rate-limit', 'none', 'modules-missing', 'module-shape', 'version-missing', 'chat-unavailable', 'chat-changed', 'hash-mismatch', 'invalid-webp', 'upload-failed', 'upload-shape', 'key-shape', 'send-failed', 'send-shape', 'unconfirmed', 'page-error', 'invalid-result', 'timeout', 'in-flight', 'disabled', 'destination-mismatch']);
+export const directFailureSchema = z.enum(['rate-limit', 'none', 'modules-missing', 'module-shape', 'version-missing', 'chat-unavailable', 'chat-changed', 'hash-mismatch', 'invalid-webp', 'sound-unavailable', 'upload-failed', 'upload-shape', 'key-shape', 'send-failed', 'send-shape', 'unconfirmed', 'page-error', 'invalid-result', 'timeout', 'in-flight', 'disabled', 'destination-mismatch']);
 export type DirectFailure = z.infer<typeof directFailureSchema>;
 // Fixed structural labels only: never accept a raw exception or page/chat text.
 export const directDetailSchema = z.enum([
@@ -51,6 +51,7 @@ export const directArgumentsSchema = z.discriminatedUnion('phase', [
   z.object({ phase: z.literal('send'), nonce: z.string().uuid(), deadline: z.number().int().positive().safe(), destination: directDestinationSchema, fingerprint: fingerprintSchema,
     base64: z.string().min(16).max(Math.ceil(MAX_STICKER_BYTES / 3) * 4).regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/)
       .refine(s => s.length / 4 * 3 - (s.endsWith('==') ? 2 : s.endsWith('=') ? 1 : 0) <= MAX_STICKER_BYTES),
+    sound: z.object({ hash: z.string().length(44).base64(), source: soundSourceSchema.optional() }).strict().optional(),
     expectedHash: z.string().regex(/^[a-f0-9]{64}$/)
   }).strict()
 ]);

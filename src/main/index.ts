@@ -11,7 +11,7 @@ import { homedir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { apiKeyError, actionSchema, snapshotSchema, discoveredStickerSchema, stickerImageSchema, providerSchema, panelSchema, type Panel, type Status, type ViewBounds, type DirectStickerDisabledReason } from '../shared/model';
+import { apiKeyError, actionSchema, snapshotSchema, discoveredStickerSchema, stickerImageSchema, soundSourceSchema, providerSchema, panelSchema, type Panel, type Status, type ViewBounds, type DirectStickerDisabledReason } from '../shared/model';
 import { accountSafetyEventSchema, displayAckSchema, dismissEventSchema, type AccountSafetyReason } from '../shared/connector';
 import { Store } from './store';
 import { ChromeSync } from './chrome-sync';
@@ -842,15 +842,17 @@ async function start() {
           if (stickerSendBlockedReason() === 'busy') throw new Error('Wait for the current sticker.');
           const sticker = store.state.stickers.find(s => s.id === action.id)!;
           const stored = readSticker(sticker.id);
-          const fallbackRoute = stickerRoute(assistant.snapshot, stored.animated, action.still) as 'maker' | 'picker';
-          let route = stickerRoute(assistant.snapshot, stored.animated, action.still, directStickerSafety.enabled());
-          let ticket = stickerTransfer.begin(action.id, action.nonce, action.destinationToken, assistant.snapshot, Date.now(), route, stored.animated);
+          if (stored.soundHash === null) throw new Error('This sticker has an invalid sound link. Nothing was sent.');
+          const sound = stored.soundHash ? { hash: stored.soundHash, source: sticker.soundSource } : undefined;
+          const fallbackRoute = stickerRoute(assistant.snapshot, stored.animated, action.still, false, !!sound) as 'maker' | 'picker';
+          let route = stickerRoute(assistant.snapshot, stored.animated, action.still, directStickerSafety.enabled(), !!sound);
+          let ticket = stickerTransfer.begin(action.id, action.nonce, action.destinationToken, assistant.snapshot, Date.now(), route, stored.animated, !!sound);
           sendDiagnostic = { nonce: action.nonce, startedAt: Date.now() };
           if (stickerTransfer.send?.state === 'failed') break;
           assistant.activity();
           if (route === 'direct') {
             publish();
-            const fallback = await directStickerSender.run(ticket, stored.image, fallbackRoute);
+            const fallback = await directStickerSender.run(ticket, stored.image, fallbackRoute, sound);
             if (!fallback) break;
             ticket = fallback; route = fallbackRoute;
           }
@@ -860,7 +862,7 @@ async function start() {
           if (stickerTransfer.send?.nonce !== ticket.nonce || !['finding', 'preparing'].includes(stickerTransfer.send.state)) break;
           try { readSticker(ticket.id); } catch (error) { cancelSticker(); throw error; }
           if (route === 'maker') startMakerInput(ticket.nonce);
-          requireRemote(route === 'maker' ? { type: 'makeSticker', id: ticket.id, nonce: ticket.nonce, target: ticket.target, route, image: stored.image } : { type: 'prepareSticker', id: ticket.id, nonce: ticket.nonce, target: ticket.target, route }); break;
+          requireRemote(route === 'maker' ? { type: 'makeSticker', id: ticket.id, nonce: ticket.nonce, target: ticket.target, route, image: stored.image } : { type: 'prepareSticker', id: ticket.id, nonce: ticket.nonce, target: ticket.target, route, requireSound: ticket.requireSound }); break;
         }
         case 'createStickerGroup':
         case 'renameStickerGroup':
@@ -1023,19 +1025,20 @@ async function start() {
         case 'request': { const v = z.object({ type: z.literal('request'), instruction: z.string().max(1000).optional(), operation: z.enum(['translate', 'retry']).optional(), key: z.string().max(1_000_000).optional(), suggestionId: z.string().uuid().optional() }).strict().safeParse(raw); if (v.success) void assistant.request(v.data.instruction, false, v.data); break; }
         case 'result': { const v = z.object({ type: z.literal('result'), nonce: z.string().uuid(), sent: z.boolean() }).strict().safeParse(raw); if (v.success) assistant.result(v.data.nonce, v.data.sent); break; }
         case 'sticker': {
-          const v = z.object({ type: z.literal('sticker'), image: stickerImageSchema }).strict().safeParse(raw);
+          const v = z.object({ type: z.literal('sticker'), image: stickerImageSchema, source: z.string().max(256).optional() }).strict().safeParse(raw);
           if (!v.success) break;
           const bytes = Buffer.from(v.data.image.split(',')[1], 'base64');
           if (bytes.length > MAX_STICKER_BYTES || bytes.toString('ascii', 0, 4) !== 'RIFF' || bytes.toString('ascii', 8, 12) !== 'WEBP') break;
           const id = createHash('sha256').update(bytes).digest('hex');
-          storedSticker(v.data.image, id);
+          const { soundHash } = storedSticker(v.data.image, id);
+          const soundSource = soundHash ? soundSourceSchema.safeParse(v.data.source).data : undefined;
           if (store.state.forgottenStickers.includes(id)) break;
           const existing = store.state.stickers.find(x => x.id === id);
-          if (existing && Date.now() - existing.lastSeen < 60000) {
+          if (existing && (!soundSource || soundSource === existing.soundSource) && Date.now() - existing.lastSeen < 60000) {
             try { readSticker(id); break; }
             catch { /* A fresh observation can repair a missing or damaged blob. */ }
           }
-          const sticker = discoveredStickerSchema.parse({ id, image: v.data.image, searchTerms: '', firstSeen: Date.now(), lastSeen: Date.now() });
+          const sticker = discoveredStickerSchema.parse({ id, image: v.data.image, soundSource, searchTerms: '', firstSeen: Date.now(), lastSeen: Date.now() });
           stickerInbox.add(sticker); break;
         }
       }

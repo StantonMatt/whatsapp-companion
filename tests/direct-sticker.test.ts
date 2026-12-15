@@ -21,10 +21,10 @@ const bytes = Buffer.alloc(30); bytes.write('RIFF'); bytes.writeUInt32LE(22, 4);
 const id = createHash('sha256').update(bytes).digest('hex'), image = 'data:image/webp;base64,' + bytes.toString('base64');
 let directory: string;
 afterEach(() => { vi.useRealTimers(); if (directory) rmSync(directory, { recursive: true, force: true }); });
-function setup() {
+function setup(requireSound = false) {
   directory = mkdtempSync(join(tmpdir(), 'direct-sticker-test-'));
   const t = new StickerTransfer(); let current = { ...snapshot }, enabled = true;
-  const ticket = t.begin(id, nonce, t.destinationToken(current), current, Date.now(), 'direct', true);
+  const ticket = t.begin(id, nonce, t.destinationToken(current), current, Date.now(), 'direct', true, requireSound);
   const execute = vi.fn<(script: string) => Promise<unknown>>();
   const resolved = { nonce, fingerprint, status: 'resolved', destination };
   const sent = { nonce, fingerprint, status: 'finished', phase: 'send-invoked', code: 'none', outcome: 'confirmed', uploaded: true, attempted: true, ack: 1, type: 'sticker', to: destination.wid };
@@ -456,4 +456,22 @@ test.each(['forget', 'missing'])('direct dispatch re-reads the current verified 
   pending.resolve({ nonce, fingerprint, status: 'resolved', destination }); await running;
   expect(readSticker).toHaveBeenCalledWith(id); expect(execute).toHaveBeenCalledTimes(1);
   expect(transfer.send).toMatchObject({ state: 'failed', sent: 'not-sent' });
+});
+
+test.each(['unavailable', 'missing audio'] as const)('sound stickers never fall back to silent sends on %s', async reason => {
+  const s = setup(true);
+  s.execute.mockReset();
+  if (reason === 'unavailable') s.execute.mockResolvedValueOnce({ nonce, fingerprint: null, status: 'unavailable', code: 'modules-missing' });
+  else s.execute.mockResolvedValueOnce(s.resolved).mockResolvedValueOnce({ ...s.sent, code: 'sound-unavailable', phase: 'pre-upload',
+    outcome: 'not-sent', uploaded: false, attempted: false, ack: null, type: null, to: null });
+  const route = stickerRoute(snapshot, false, true, false, true);
+  if (route !== 'picker') throw new Error('Sound requires the original');
+  const fallback = await s.sender.run(s.ticket, image, route, { hash: Buffer.alloc(32).toString('base64') });
+  if (reason === 'unavailable') {
+    expect(fallback).toMatchObject({ route: 'picker', requireSound: true });
+    s.t.prepared(nonce, false, snapshot);
+  } else expect(fallback).toBeUndefined();
+  expect(s.t.send).toMatchObject({ state: 'failed', reason: 'sound-unavailable', sent: 'not-sent' });
+  expect(s.stop).not.toHaveBeenCalled();
+  expect(s.execute).toHaveBeenCalledTimes(reason === 'unavailable' ? 1 : 2);
 });

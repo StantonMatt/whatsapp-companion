@@ -370,3 +370,40 @@ describe('perceptual sticker intake', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+function withSound(track: string) {
+  const original = sticker('animated'), hash = createHash('sha256').update(track).digest('base64');
+  const payload = Buffer.from('MM\0*\0' + JSON.stringify({ 'sound-sha256': track ? hash : 'bad' }) + '\0');
+  const chunk = Buffer.alloc(8 + payload.length + payload.length % 2);
+  chunk.write('EXIF'); chunk.writeUInt32LE(payload.length, 4); payload.copy(chunk, 8);
+  const bytes = Buffer.concat([Buffer.from(original.image.split(',')[1], 'base64'), chunk]);
+  bytes.writeUInt32LE(bytes.length - 8, 4);
+  return { hash, item: { ...original, id: createHash('sha256').update(bytes).digest('hex'), image: 'data:image/webp;base64,' + bytes.toString('base64') } };
+}
+
+test.each([true, false])('same first frame keeps silent and distinct sound stickers separate (silent first: %s)', async silentFirst => {
+  const saved = store(), inbox = new StickerInbox(saved, vi.fn(), vi.fn(), async () => fixtures.animated.pixels);
+  const silent = sticker('animated'), a = withSound('a'), b = withSound('b'), invalid = withSound('');
+  const source = 'false_88888@g.us_STICKER1_123@lid';
+  if (silentFirst) inbox.add(silent);
+  inbox.add({ ...a.item, soundSource: source }); inbox.add(a.item);
+  inbox.add(b.item); inbox.add(invalid.item);
+  if (!silentFirst) inbox.add(silent);
+  expect(await inbox.flush()).toBe(true);
+  expect(saved.state.stickers).toHaveLength(4);
+  expect(saved.state.stickers.every(s => s.fingerprint)).toBe(true);
+  saved.update(state => { state.stickers.find(s => s.id === b.item.id)!.searchTerms = 'keep'; });
+  inbox.add({ ...b.item, soundSource: source }); await inbox.flush();
+  inbox.add(b.item); await inbox.close();
+  const restored = new Store(directories.at(-1)!);
+  expect(restored.readSticker(silent.id).soundHash).toBeUndefined();
+  expect(restored.readSticker(invalid.item.id).soundHash).toBeNull();
+  for (const { item, hash } of [a, b]) {
+    expect(restored.readSticker(item.id)).toMatchObject({ image: item.image, animated: true, soundHash: hash });
+    expect(restored.state.stickers.find(s => s.id === item.id)?.soundSource).toBe(source);
+  }
+  expect(restored.state.stickers.find(s => s.id === b.item.id)?.searchTerms).toBe('keep');
+  expect(JSON.stringify(statusUpdate({ state: restored.state } as Status))).not.toContain(source);
+  restored.forgetStickers([a.item.id, b.item.id]);
+  expect(readFileSync(join(directories.at(-1)!, 'companion.json'), 'utf8')).not.toContain(source);
+});

@@ -478,7 +478,7 @@ export class StickerTransferConnector {
     const frontierRow = rows.at(-1);
     return { ids, rows: [...rows, ...stickers], frontierRow, frontier: new Set(frontierRow ? this.messageAliases(frontierRow) : []), rejected: new Set(), rejectedRows: new WeakSet() };
   }
-  private newOutgoingSticker(baseline: MessageBaseline) {
+  private newOutgoingSticker(baseline: MessageBaseline, requireSound = false) {
     const before = baseline.ids;
     // If a remount retains any known alias, every other alias of that same row
     // is also old. Keep that correlation for later attribute-only remounts.
@@ -525,7 +525,8 @@ export class StickerTransferConnector {
     // DOM order, rather than scroll position, establishes the bottom-most
     // outgoing sticker. WhatsApp can still be scrolling, or the user browsing
     // above it, when the genuine message is appended.
-    return Boolean(lastOutgoing && appended.has(lastOutgoing));
+    if (!lastOutgoing || !appended.has(lastOutgoing)) return false;
+    return !requireSound || ownElements(lastOutgoing, '[data-testid="sound-sticker-button"]').some(node => node.closest(messageSelector) === lastOutgoing);
   }
   private picker() { return this.doc.querySelector<HTMLElement>(pickerSelector); }
   private closeOpenedPicker() {
@@ -557,8 +558,15 @@ export class StickerTransferConnector {
     if (!this.valid(ticket, signal)) throw new Error('Cancelled');
   }
   private images() { return [...(this.picker()?.querySelectorAll<HTMLImageElement>('[data-testid="sticker-item"] img') ?? [])].filter(img => visible(img)); }
-  private buttonFor(image: HTMLImageElement) {
+  private buttonFor(image: HTMLImageElement, requireSound = false) {
     const button = image.closest<HTMLElement>('button, [role="button"]');
+    // The native badge is a sibling of sticker-item. Recheck it on this
+    // same button after authorization, since picker tiles are recycled.
+    if (requireSound) {
+      const badge = button?.querySelector<HTMLElement>('[data-testid="sticker-sound-badge"]');
+      if (!badge || badge.closest('button, [role="button"]') !== button || !visible(badge) ||
+        button?.querySelectorAll('[data-testid="sticker-item"]').length !== 1) return;
+    }
     // Never activate a message bubble, a pack tab, a store button or a media Send control.
     return button && this.picker()?.contains(button) && button.contains(image.closest('[data-testid="sticker-item"]')) && visible(button) && button.getAttribute('aria-disabled') !== 'true' && !button.hasAttribute('disabled') ? button : undefined;
   }
@@ -590,7 +598,7 @@ export class StickerTransferConnector {
         }
       }
       if (!this.valid(ticket, signal)) throw new Error('Cancelled');
-      const button = this.buttonFor(image);
+      const button = this.buttonFor(image, ticket.requireSound);
       if (Date.now() < deadline && hash === ticket.id && button && image.isConnected && source === (image.currentSrc || image.src) && stickerImageState(image) === 'ready') return { image, button, source };
     }
   }
@@ -824,7 +832,7 @@ export class StickerTransferConnector {
     const prepared = this.prepared; this.prepared = undefined;
     const generation = this.sendGeneration;
     let clicked = false, confirmed = false;
-    const valid = () => generation === this.sendGeneration && Date.now() < expiresAt && prepared && ticket.id === prepared.id && ticket.nonce === prepared.nonce && sameStickerChat(prepared.target, this.read()) && sameStickerChat(ticket.target, this.read()) && prepared.image.isConnected && stickerImageState(prepared.image) === 'ready' && (prepared.image.currentSrc || prepared.image.src) === prepared.source && (this.hashes.get(prepared.source) ?? this.verified.get(prepared.source)) === ticket.id && this.buttonFor(prepared.image) === prepared.button;
+    const valid = () => generation === this.sendGeneration && Date.now() < expiresAt && prepared && ticket.id === prepared.id && ticket.nonce === prepared.nonce && sameStickerChat(prepared.target, this.read()) && sameStickerChat(ticket.target, this.read()) && prepared.image.isConnected && stickerImageState(prepared.image) === 'ready' && (prepared.image.currentSrc || prepared.image.src) === prepared.source && (this.hashes.get(prepared.source) ?? this.verified.get(prepared.source)) === ticket.id && this.buttonFor(prepared.image, prepared.requireSound) === prepared.button;
     try {
       if (valid() && await this.authorize(ticket.nonce) && valid()) {
         // Main revalidates the one-use ticket before the only native sticker activation.
@@ -837,7 +845,7 @@ export class StickerTransferConnector {
         while (Date.now() < deadline && generation === this.sendGeneration) {
           const current = this.read();
           if (current.chatId !== ticket.target.chatId || current.name !== ticket.target.name || main !== this.doc.querySelector('#main') || selected !== this.doc.querySelector('#pane-side [aria-selected="true"]')) break;
-          if (this.newOutgoingSticker(before)) { confirmed = true; break; }
+          if (this.newOutgoingSticker(before, prepared!.requireSound)) { confirmed = true; break; }
           await new Promise(resolve => setTimeout(resolve, Math.min(100, deadline - Date.now())));
         }
       }

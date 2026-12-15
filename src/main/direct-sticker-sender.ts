@@ -28,7 +28,7 @@ export class DirectStickerSender {
       ]);
     } finally { clearTimeout(timer); }
   }
-  async run(ticket: StickerTicket, image: string, fallbackRoute: 'maker' | 'picker'): Promise<StickerTicket | undefined> {
+  async run(ticket: StickerTicket, image: string, fallbackRoute: 'maker' | 'picker', sound?: { hash: string; source?: string }): Promise<StickerTicket | undefined> {
     const o = this.options, t = o.transfer;
     let phase: 'resolve' | 'send' = 'resolve', started = Date.now(), fingerprint: string | null = null, dispatched = false;
     const log = (outcome: 'resolved' | 'fallback' | 'confirmed' | 'not-sent' | 'unknown', code: DirectFailure, detail?: DirectDetail | null) =>
@@ -66,7 +66,7 @@ export class DirectStickerSender {
       if (o.readSticker) image = o.readSticker(ticket.id);
       // Serialize/bound arguments before consuming the only send attempt.
       const args = { phase: 'send' as const, nonce: ticket.nonce, deadline: Date.now() + 25_000, destination: resolved.data.destination,
-        fingerprint: resolved.data.fingerprint, base64: image.slice('data:image/webp;base64,'.length), expectedHash: ticket.id };
+        fingerprint: resolved.data.fingerprint, base64: image.slice('data:image/webp;base64,'.length), expectedHash: ticket.id, sound };
       const script = directStickerScript(args);
       if (this.capped()) return fallback('rate-limit');
       const bound = t.attemptDirect(ticket.nonce, o.snapshot(), o.enabled());
@@ -80,12 +80,13 @@ export class DirectStickerSender {
         (sent.data.outcome === 'confirmed' && sent.data.to !== bound.directDestination.wid)) { abort('invalid-result'); return; }
       if (sent.data.status === 'unavailable') { dispatched = false; fingerprint = sent.data.fingerprint; return fallback(sent.data.code, sent.data.detail); }
       log(sent.data.outcome, sent.data.code, sent.data.detail);
-      t.directResult(ticket.nonce, sent.data.outcome, sent.data.code === 'chat-changed' ? 'chat-changed' : undefined);
+      t.directResult(ticket.nonce, sent.data.outcome, sent.data.code === 'chat-changed' || sent.data.code === 'sound-unavailable' ? sent.data.code : undefined);
       if (sent.data.outcome === 'confirmed') this.succeeded = true;
       // Every failure after network work starts trips the stop, including
       // destination/availability changes and shape failures on the first send.
       else if (sent.data.phase !== 'pre-upload') o.disable(
         ['module-shape', 'upload-shape', 'key-shape', 'send-shape'].includes(sent.data.code) ? 'whatsapp-changed' : 'send-error');
+      else if (sound && sent.data.code === 'sound-unavailable' && sent.data.outcome === 'not-sent') return;
       else if (sent.data.code === 'module-shape' && this.succeeded) o.disable('whatsapp-changed');
       else if (sent.data.outcome === 'unknown' || (sent.data.code !== 'module-shape' &&
         !['chat-changed', 'disabled', 'destination-mismatch', 'chat-unavailable'].includes(sent.data.code))) o.disable('send-error');

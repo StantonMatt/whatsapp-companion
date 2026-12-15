@@ -1027,6 +1027,8 @@ export class DomConnector {
         if (controller.signal.aborted) return;
         const src = img.currentSrc || img.src;
         if (stickerImageState(img) !== 'ready' || this.stickerSources.has(src) || this.failedSources.has(src)) continue;
+        // Bind the optional source to this image before the virtualized row can change.
+        const source = !img.closest(quoteSelector) && img.closest<HTMLElement>('#main [data-id]')?.dataset.id;
         try {
           const response = await fetch(src, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]) });
           const blob = await response.blob();
@@ -1047,7 +1049,7 @@ export class DomConnector {
             try { reader.readAsDataURL(blob); } catch (error) { cleanup(); reject(error); }
           });
           if (controller.signal.aborted) return;
-          this.stickerSources.set(src, id); this.trimSources(); this.emit({ type: 'sticker', image });
+          this.stickerSources.set(src, id); this.trimSources(); this.emit({ type: 'sticker', image, ...(source && source.length <= 256 && peerFromMessageId(source) ? { source } : {}) });
         } catch { if (controller.signal.aborted) return; this.failedSources.add(src); this.trimSources(); }
         // Yield between work units so a discovery batch cannot monopolize input.
         await new Promise(resolve => setTimeout(resolve, 0));
