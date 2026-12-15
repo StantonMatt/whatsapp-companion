@@ -176,6 +176,7 @@ export type Status = {
   state: State & { hasForgotten?: boolean }; chat: Pick<Snapshot, 'chatId' | 'settingsId' | 'name' | 'kind' | 'ready'> & { canSendSticker: boolean; stickerSendBlockedReason?: StickerSendBlockedReason; loadedSentSamples?: number; destinationToken?: string };
   panel?: Panel; theme?: 'dark' | 'light';
   stickerLibraryError?: string;
+  soundStickerIds?: string[];
   stickerTagging?: StickerTagProgress | null;
   stickerTags?: Record<string, StickerTagItem>;
   stickerTagPause?: StickerTagError | null;

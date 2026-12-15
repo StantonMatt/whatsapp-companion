@@ -618,6 +618,7 @@ export function Stickers({ status, act, navigation, openProviders }: { status: S
       }
     }
   };
+  const soundIds = useMemo(() => new Set(status.soundStickerIds), [status.soundStickerIds]);
   const gridContent = useMemo(() => {
     const nodes: React.ReactNode[] = [];
     const detailRow = detailIndex < 0 ? -1 : Math.floor(detailIndex / columns);
@@ -631,7 +632,7 @@ export function Stickers({ status, act, navigation, openProviders }: { status: S
         flush(row);
         for (let i = row * columns; i < Math.min((row + 1) * columns, stickers.length); i++) {
           const sticker = stickers[i];
-          nodes.push(<StickerTile key={sticker.id} aiFeatures={status.state.global.aiFeatures} sticker={sticker} handlers={handlers} editMode={editMode} selected={groups.selected.has(sticker.id)} attached={detailId === sticker.id} expanded={visibleEditing?.id === sticker.id}
+          nodes.push(<StickerTile key={sticker.id} hasSound={soundIds.has(sticker.id)} aiFeatures={status.state.global.aiFeatures} sticker={sticker} handlers={handlers} editMode={editMode} selected={groups.selected.has(sticker.id)} attached={detailId === sticker.id} expanded={visibleEditing?.id === sticker.id}
             tagState={status.state.global.aiFeatures ? status.stickerTags?.[sticker.id]?.state : undefined} imageBroken={broken.has(sticker.id)} imageRevision={imageRevisions.get(sticker.id) ?? 0} feedback={shown?.id === sticker.id ? shown.state : null} sentName={shown?.id === sticker.id ? shown.name : ''}
             busyState={busy?.id === sticker.id ? busy.state : null} canCancel={cancellable(busy) && busy?.id === sticker.id}
             tileDisabled={!broken.has(sticker.id) && !editMode && !busy && (!status.chat.canSendSticker || !status.chat.destinationToken) && status.chat.stickerSendBlockedReason !== 'busy'}/>);
@@ -641,7 +642,7 @@ export function Stickers({ status, act, navigation, openProviders }: { status: S
     }
     flush(viewport.rows);
     return nodes;
-  }, [stickers, columns, viewport.first, viewport.last, viewport.rows, viewport.stride, detailIndex, detailId, handlers, editMode, groups.selected,
+  }, [stickers, soundIds, columns, viewport.first, viewport.last, viewport.rows, viewport.stride, detailIndex, detailId, handlers, editMode, groups.selected,
     visibleEditing?.id, broken, imageRevisions, shown?.id, shown?.state, shown?.name, busy?.id, busy?.state,
     status.chat.canSendSticker, status.chat.destinationToken, status.chat.stickerSendBlockedReason, status.stickerTags, status.state.global.aiFeatures]);
 
@@ -683,16 +684,17 @@ export function Stickers({ status, act, navigation, openProviders }: { status: S
 
 const normalizeSearch = (text: string) => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
 type TileHandlers = { click: (event: React.MouseEvent, id: string) => void; select: (id: string) => void; image: (id: string, ok: boolean) => void; cancel: () => void };
-const StickerTile = memo(function StickerTile({ aiFeatures, sticker, handlers, editMode, selected, attached, expanded, imageBroken, imageRevision, feedback, sentName, busyState, canCancel, tileDisabled, tagState }: {
-  aiFeatures: boolean;
+const StickerTile = memo(function StickerTile({ aiFeatures, hasSound, sticker, handlers, editMode, selected, attached, expanded, imageBroken, imageRevision, feedback, sentName, busyState, canCancel, tileDisabled, tagState }: {
+  aiFeatures: boolean; hasSound: boolean;
   tagState?: import('../shared/model').StickerTagItem['state']; sticker: Sticker; handlers: TileHandlers; editMode: boolean; selected: boolean; attached: boolean; expanded: boolean; imageBroken: boolean; imageRevision: number;
   feedback: StickerSend['state'] | null; sentName: string; busyState: StickerSend['state'] | null; canCancel: boolean; tileDisabled: boolean;
 }) {
   const own = feedback;
   const ownBusy = busyState;
-  const name = sticker.searchTerms.slice(0, 120) || 'Sticker without search terms';
+  const sound = hasSound && !imageBroken;
+  const name = (sticker.searchTerms.slice(0, 120) || 'Sticker without search terms') + (sound ? ', with sound' : '');
   const label = ownBusy ? 'Sending sticker…' : tagState === 'working' ? 'Tagging…' : tagState === 'failed' ? 'Couldn’t tag' : editMode ? name : own === 'sent' ? `Sent to ${sentName}` : own === 'cancelled' ? 'Cancelled' : imageBroken ? 'Image unavailable. Retry' : name;
-  return <div className="sticker" role="group" data-sticker={sticker.id} aria-label={sticker.searchTerms.slice(0, 120) || 'Sticker without search terms'} data-selected={selected ? '' : undefined} data-attached={attached ? '' : undefined}>
+  return <div className="sticker" role="group" data-sticker={sticker.id} aria-label={name} data-selected={selected ? '' : undefined} data-attached={attached ? '' : undefined}>
     <button className={`sticker-art${aiFeatures && !sticker.searchTerms.trim() ? ' untagged' : ''}`} aria-label={label} title={sticker.searchTerms || undefined}
       data-tag={tagState} aria-expanded={editMode ? expanded : undefined} aria-disabled={tileDisabled || undefined} data-busy={ownBusy ? '' : undefined} data-sent={own === 'sent' ? '' : undefined} data-cancelled={own === 'cancelled' ? '' : undefined} data-broken={imageBroken || undefined}
       onClick={e => handlers.click(e, sticker.id)}>
@@ -706,6 +708,11 @@ const StickerTile = memo(function StickerTile({ aiFeatures, sticker, handlers, e
       {tagState === 'failed' && <span className="mark" aria-hidden="true">!</span>}
       {(own === 'failed' || own === 'missing') && <span className="mark" aria-hidden="true">!</span>}
     </button>
+    {sound && <span className="sticker-sound" title="Sticker with sound" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M3 9h4l5-4v14l-5-4H3zM16 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/>
+      </svg>
+    </span>}
     {editMode && <button className="sticker-pick" role="checkbox" aria-checked={selected} aria-label={`Select ${name}`} onClick={() => handlers.select(sticker.id)}><CheckIcon/></button>}
     {canCancel && <button className="cancel-send" aria-label="Cancel sending" title="Cancel sending" onClick={handlers.cancel}>×</button>}
   </div>;

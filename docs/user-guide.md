@@ -184,7 +184,9 @@ Favorites are **not assumed inaccessible**: click the star and wait. Only observ
 
 ### Stickers with sound
 
-Choose the sticker in the library as usual. By default, Companion looks for the identical sticker with a sound badge in WhatsApp’s picker. With **Send stickers directly (experimental)** enabled, Companion first checks WhatsApp’s loaded media, the original message, Favorites and Recents. If that lookup finds no matching track, the send stops. The animation and audio travel in one sticker message.
+A speaker in the lower left of a library tile means the sticker links to sound. Click the sticker to send it. The badge itself does not send or play anything. In a chat, use WhatsApp’s speaker button to play the sound. WhatsApp Web may reject a clip that plays on your phone. Check the same message there before sending again.
+
+By default, Companion looks for the identical sticker with a sound badge in WhatsApp’s picker. With **Send stickers directly (experimental)** enabled, Companion first checks WhatsApp’s loaded media, the original message, Favorites and Recents. If that lookup finds no matching track, the send stops. The animation and audio travel in one sticker message.
 
 This also works for earlier captures that still have a sound reference. If WhatsApp cannot find the track, open the original sticker in a chat or in Favorites to let Companion see it again. The audio must still be available in WhatsApp and allowed for the destination. Companion never substitutes a silent image, offers **Send still** or sends a separate voice note for a linked sticker. This includes when direct sending is off or rate limited.
 

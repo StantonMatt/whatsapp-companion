@@ -2750,6 +2750,28 @@ try {
   await expect(migrated.getByRole('button', { name: 'Image unavailable. Retry' })).toHaveCount(0);
   console.log('PASS missing blobs retain cards, sends fail closed, and restoring the file plus Retry recovers the image');
 
+  // The same animation with a sound link must get its own non-sending badge.
+  const soundHash = createHash('sha256').update('fixture clip').digest('base64');
+  const metadata = Buffer.from('MM\0*\0' + JSON.stringify({ 'sound-sha256': soundHash }) + '\0');
+  const exif = Buffer.alloc(8 + metadata.length + metadata.length % 2);
+  exif.write('EXIF'); exif.writeUInt32LE(metadata.length, 4); metadata.copy(exif, 8);
+  const linked = Buffer.concat([migrationBytes, exif]);
+  linked.writeUInt32LE(linked.length - 8, 4); linked[20] |= 8;
+  const soundId = createHash('sha256').update(linked).digest('hex');
+  await app.windows().find(fixturePage).evaluate(src => {
+    const image = new Image(); image.alt = 'sticker'; image.src = src;
+    document.querySelector('#main .messages').append(image);
+  }, 'data:image/webp;base64,' + linked.toString('base64'));
+  await expect(migratedCard.locator('.sticker-sound')).toHaveCount(0);
+  const badge = migrated.locator('.sticker-sound');
+  await expect(badge).toBeVisible();
+  const soundIds = () => migrated.evaluate(async () => (await window.companion.status()).soundStickerIds);
+  expect(await soundIds()).toEqual([soundId]);
+  await migrated.evaluate(id => window.companion.action({ type: 'forgetSticker', id }), soundId);
+  expect(await soundIds()).toEqual([]);
+  await expect(badge).toHaveCount(0);
+  console.log('PASS only the sound variant gets a badge and deleting it clears the badge');
+
   await closeApp(app, migrationDir, 'migration'); app = undefined;
   console.log(`${new Date().toISOString()} STEP startup: watchdog`);
   const watchdogDir = join(dir, 'startup-watchdog');

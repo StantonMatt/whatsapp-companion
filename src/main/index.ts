@@ -143,6 +143,9 @@ async function start() {
   let lastDecision: string | undefined;
   let stickerIntakeError: string | undefined;
   const stickerBlobErrors = new Map<string, string>();
+  // Discover sound links on the existing verified image read, including old
+  // captures. Controls need only the library IDs, never the audio or source.
+  let soundStickerIds: string[] = [];
   const readSticker = (id: string) => {
     try {
       const sticker = store.readSticker(id);
@@ -236,7 +239,9 @@ async function start() {
   controls.webContents.session.protocol.handle(STICKER_SCHEME, request => stickerResponse({ readStickerBytes: async id => {
     try {
       const bytes = await store.readStickerBytes(id);
-      if (stickerBlobErrors.delete(id)) publish();
+      const discovered = typeof bytes.soundHash === 'string' && !soundStickerIds.includes(id);
+      if (discovered) soundStickerIds = [...soundStickerIds, id];
+      if (stickerBlobErrors.delete(id) || discovered) publish();
       return bytes;
     } catch (error) {
       if (store.state.stickers.some(s => s.id === id)) {
@@ -375,7 +380,7 @@ async function start() {
   // availability and route selection use the raw conversation/composer state.
   const stickerSendBlockedReason = () => stickerTransfer.blockedReason(assistant.snapshot, makerInputCleaning);
   const libraryMessage = () => (store.durabilityWarning ? 'Sticker changes saved; disk sync pending.' : undefined) ?? stickerBlobErrors.values().next().value ?? stickerIntakeError ?? store.recoveryHint ?? (store.state.stickers.length >= MAX_LIBRARY_STICKERS || store.state.stickers.reduce((total, s) => total + s.size, 0) >= MAX_LIBRARY_BYTES ? 'Sticker library is full' : undefined);
-  const status = (): Status => ({ sequence, panel, schedule: scheduler?.runtime, stickerTagging: stickerTags.progress, stickerTags: stickerTags.items, stickerTagPause: stickerTags.pause, stickerLibraryError: libraryMessage(), stickerLocation, stickerShield, stickerSend: stickerTransfer.send, theme: chrome.theme, runtimePaused: assistant.isRuntimePaused(), state: scheduler?.queue.project(directStickerSafety.state()) ?? directStickerSafety.state(), chat: { destinationToken: stickerTransfer.destinationToken(assistant.snapshot), chatId: assistant.snapshot.chatId, settingsId: assistant.snapshot.settingsId, name: assistant.snapshot.name, kind: assistant.snapshot.kind, ready: (presentedSnapshot ?? assistant.snapshot).ready, canSendSticker: !stickerSendBlockedReason(), stickerSendBlockedReason: stickerSendBlockedReason(), loadedSentSamples: styleSamples(assistant.snapshot.messages.filter(m => m.outgoing && !m.directionFallback).map(m => m.text)).length }, keys: { openai: vault.has('openai'), anthropic: vault.has('anthropic') }, secureStorage: vault.secure(), fixture, message: assistant.message, pending: assistant.pending });
+  const status = (): Status => ({ sequence, panel, soundStickerIds, schedule: scheduler?.runtime, stickerTagging: stickerTags.progress, stickerTags: stickerTags.items, stickerTagPause: stickerTags.pause, stickerLibraryError: libraryMessage(), stickerLocation, stickerShield, stickerSend: stickerTransfer.send, theme: chrome.theme, runtimePaused: assistant.isRuntimePaused(), state: scheduler?.queue.project(directStickerSafety.state()) ?? directStickerSafety.state(), chat: { destinationToken: stickerTransfer.destinationToken(assistant.snapshot), chatId: assistant.snapshot.chatId, settingsId: assistant.snapshot.settingsId, name: assistant.snapshot.name, kind: assistant.snapshot.kind, ready: (presentedSnapshot ?? assistant.snapshot).ready, canSendSticker: !stickerSendBlockedReason(), stickerSendBlockedReason: stickerSendBlockedReason(), loadedSentSamples: styleSamples(assistant.snapshot.messages.filter(m => m.outgoing && !m.directionFallback).map(m => m.text)).length }, keys: { openai: vault.has('openai'), anthropic: vault.has('anthropic') }, secureStorage: vault.secure(), fixture, message: assistant.message, pending: assistant.pending });
   let lastMakerDiagnostic: Status['stickerSend'];
   const recordStickerSend = () => {
     const send = stickerTransfer.send;
@@ -883,6 +888,7 @@ async function start() {
           const ids = action.type === 'forgetSticker' ? [action.id] : action.ids;
           for (const id of ids) stickerTags.remove(id);
           const removed = store.forgetStickers(ids);
+          soundStickerIds = soundStickerIds.filter(id => !removed.includes(id));
           for (const id of removed) cleanupForgottenSticker(id);
           break;
         }

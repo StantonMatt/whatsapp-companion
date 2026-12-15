@@ -53,6 +53,21 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+test('only sound-linked tiles get a non-sending badge, including after scrolling back', () => {
+  const id = status.state.stickers[1].id;
+  status = { ...status, soundStickerIds: [id], chat: { ...status.chat, canSendSticker: true, destinationToken: 'chat' } };
+  draw();
+  expect(host.querySelectorAll('.sticker-sound')).toHaveLength(1);
+  expect(tile(1).getAttribute('aria-label')).toContain('with sound');
+  expect(tile(0).getAttribute('aria-label')).not.toContain('with sound');
+  act(() => host.querySelector<HTMLElement>('.sticker-sound')!.click());
+  expect(action).not.toHaveBeenCalled();
+  scroll(2400); expect(host.querySelector('.sticker-sound')).toBeNull();
+  scroll(0); expect(tile(1).parentElement!.querySelector('.sticker-sound')).not.toBeNull();
+  act(() => { tile(1).querySelector('img')!.dispatchEvent(new Event('error')); });
+  expect(host.querySelector('.sticker-sound')).toBeNull();
+});
+
 test('494 animated stickers mount only viewport rows and overscan, releasing offscreen images and all images on close', () => {
   expect(cards()).toHaveLength(12);
   expect(host.querySelectorAll('img[decoding="async"]')).toHaveLength(12);
