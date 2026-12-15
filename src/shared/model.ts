@@ -115,11 +115,14 @@ export const stickerGroupIdSchema = z.string().uuid();
 export const stickerGroupNameSchema = z.string().trim().min(1).max(40);
 export const stickerGroupSchema = z.object({ id: stickerGroupIdSchema, name: stickerGroupNameSchema }).strict();
 export type StickerGroup = z.infer<typeof stickerGroupSchema>;
+// Optional local lookup hint for a received sound sticker. Never a send destination.
+export const soundSourceSchema = z.string().max(256).regex(/^(?:true|false)_\d+(?:-\d+)?@(?:c\.us|s\.whatsapp\.net|g\.us|lid)_[a-zA-Z0-9-]+(?:_\d+@(?:c\.us|s\.whatsapp\.net|lid))?$/);
 export const stickerSchema = stickerBaseSchema.extend({
+  soundSource: soundSourceSchema.optional(),
   groups: z.array(stickerGroupIdSchema).max(50).default([]),
   searchTerms: searchTermsSchema, kind: z.enum(['static', 'animated']), size: z.number().int().min(12).max(MAX_STICKER_BYTES)
 }).strict();
-export const discoveredStickerSchema = stickerBaseSchema.extend({ searchTerms: searchTermsSchema, image: stickerImageSchema }).strict();
+export const discoveredStickerSchema = stickerBaseSchema.extend({ searchTerms: searchTermsSchema, image: stickerImageSchema, soundSource: soundSourceSchema.optional() }).strict();
 export type DiscoveredSticker = z.infer<typeof discoveredStickerSchema>;
 export type Sticker = z.infer<typeof stickerSchema>;
 const stateBaseSchema = z.object({
@@ -173,6 +176,7 @@ export type Status = {
   state: State & { hasForgotten?: boolean }; chat: Pick<Snapshot, 'chatId' | 'settingsId' | 'name' | 'kind' | 'ready'> & { canSendSticker: boolean; stickerSendBlockedReason?: StickerSendBlockedReason; loadedSentSamples?: number; destinationToken?: string };
   panel?: Panel; theme?: 'dark' | 'light';
   stickerLibraryError?: string;
+  soundStickerIds?: string[];
   stickerTagging?: StickerTagProgress | null;
   stickerTags?: Record<string, StickerTagItem>;
   stickerTagPause?: StickerTagError | null;
@@ -183,8 +187,8 @@ export type Status = {
   message: string; pending: { text: string; due: number } | null;
 };
 // Controls receive only changed UI fields; main-only durable records never cross IPC.
-export type ControlsState = Omit<State, 'scheduledAttempts' | 'conversations' | 'ledger' | 'forgottenStickers' | 'stickers' | 'desktop'> & { stickers: Omit<Sticker, 'fingerprint'>[]; hasForgotten: boolean };
-export type StatusUpdate = Partial<Omit<Status, 'state' | 'sequence' | 'stickerShield'>> & { sequence: number; state?: Partial<ControlsState>; stickerShield?: Omit<StickerShield, 'image'> & { image?: string } | null; stickerTagChanges?: { upsert: Record<string, StickerTagItem>; removed: string[] }; stickerChanges?: { upsert: Omit<Sticker, 'fingerprint'>[]; removed: string[] } };
+export type ControlsState = Omit<State, 'scheduledAttempts' | 'conversations' | 'ledger' | 'forgottenStickers' | 'stickers' | 'desktop'> & { stickers: Omit<Sticker, 'fingerprint' | 'soundSource'>[]; hasForgotten: boolean };
+export type StatusUpdate = Partial<Omit<Status, 'state' | 'sequence' | 'stickerShield'>> & { sequence: number; state?: Partial<ControlsState>; stickerShield?: Omit<StickerShield, 'image'> & { image?: string } | null; stickerTagChanges?: { upsert: Record<string, StickerTagItem>; removed: string[] }; stickerChanges?: { upsert: Omit<Sticker, 'fingerprint' | 'soundSource'>[]; removed: string[] } };
 export const actionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('scheduleComposition'), composing: z.boolean() }).strict(),
   z.object({ type: z.literal('scheduleUpdate'), nonce: z.string().uuid(), text: z.string().max(8000), due: z.number().finite().optional() }).strict(),

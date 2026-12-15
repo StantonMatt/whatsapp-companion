@@ -5,8 +5,8 @@ import { STICKER_PICKER_WATCHDOG_MS, sameStickerChat, sameStickerPreparation, ty
 
 export const canSendSticker = (snapshot: Snapshot) => Boolean(snapshot.conversationOpen && snapshot.name && (snapshot.settingsId ?? snapshot.chatId));
 export const composerProvablyEmpty = (snapshot: Snapshot) => snapshot.conversationOpen && snapshot.ready && !snapshot.composing && !snapshot.draftIssue && snapshot.draft === '';
-export const stickerRoute = (snapshot: Snapshot, animated: boolean, still?: true, direct = false): StickerRoute =>
-  direct ? 'direct' : (animated && !still) || (!still && !composerProvablyEmpty(snapshot)) ? 'picker' : 'maker';
+export const stickerRoute = (snapshot: Snapshot, animated: boolean, still?: true, direct = false, requireSound = false): StickerRoute =>
+  direct ? 'direct' : requireSound || (animated && !still) || (!still && !composerProvablyEmpty(snapshot)) ? 'picker' : 'maker';
 
 // Only a validated action from the trusted local Send button creates permission.
 // Lookup consumes that click's ticket; it cannot create permission of its own.
@@ -35,7 +35,7 @@ export class StickerTransfer {
   requireDestination(token: string, snapshot: Snapshot) {
     if (token !== this.destinationToken(snapshot)) throw new Error('This conversation changed. Choose the sticker action again.');
   }
-  begin(id: string, nonce: string, destinationToken: string, snapshot: Snapshot, now = Date.now(), route: StickerRoute = 'picker', animated = true): StickerTicket {
+  begin(id: string, nonce: string, destinationToken: string, snapshot: Snapshot, now = Date.now(), route: StickerRoute = 'picker', animated = true, requireSound = false): StickerTicket {
     this.requireDestination(destinationToken, snapshot);
     if (this.blockedReason(snapshot) === 'busy') throw new Error('Wait for the current sticker.');
     if (this.usedNonces.has(nonce)) throw new Error('This sticker send has already been used.');
@@ -43,7 +43,7 @@ export class StickerTransfer {
     if (!scope || !canSendSticker(snapshot)) throw new Error('Open a conversation before sending a sticker.');
     this.usedNonces.add(nonce);
     this.authorized = false; this.disclosed = false; this.pickerQueued = false;
-    this.ticket = { id, nonce, scope, destinationToken, expires: now + (route === 'picker' ? STICKER_PICKER_WATCHDOG_MS : 60_000), route, target: { name: snapshot.name, chatId: snapshot.chatId, revision: snapshot.revision } };
+    this.ticket = { id, nonce, ...(requireSound && { requireSound }), scope, destinationToken, expires: now + (route === 'picker' ? STICKER_PICKER_WATCHDOG_MS : 60_000), route, target: { name: snapshot.name, chatId: snapshot.chatId, revision: snapshot.revision } };
     this.send = { id, nonce, name: snapshot.name, route, animated, state: route === 'picker' ? 'finding' : 'preparing' };
     const ticket = this.ticket;
     if (route === 'maker' && !composerProvablyEmpty(snapshot)) this.finish('failed', 'draft', 'draft-present', 'not-sent');
@@ -147,7 +147,8 @@ export class StickerTransfer {
     return true;
   }
   private pickerMiss() {
-    if (this.send?.animated === false) this.finish('failed', 'draft', 'draft-present', 'not-sent');
+    if (this.ticket?.requireSound) this.finish('failed', 'sound-unavailable', undefined, 'not-sent');
+    else if (this.send?.animated === false) this.finish('failed', 'draft', 'draft-present', 'not-sent');
     else this.finish('missing');
   }
   observe(snapshot: Snapshot, now = Date.now()) {

@@ -1191,3 +1191,28 @@ test('a fresh animated search after a miss finds the now-loaded original', async
     expect(image.scrollIntoView).toHaveBeenCalledOnce();
   } finally { connector.stop(); }
 });
+
+test.each(['ready', 'absent', 'removed', 'unconfirmed'])('native sound send requires a badge on its own tile and an outgoing sound control (%s)', async scenario => {
+  const badge = document.createElement('div');
+  const { button, connector, click, events } = setup(async () => {
+    if (scenario === 'removed') badge.remove();
+    return true;
+  });
+  badge.dataset.testid = 'sticker-sound-badge';
+  badge.checkVisibility = () => true; badge.getBoundingClientRect = button.getBoundingClientRect;
+  if (scenario === 'absent') button.after(badge);
+  else button.append(badge);
+  if (scenario === 'ready') button.addEventListener('click', () => {
+    document.querySelector('[data-testid="sticker-container"]')!.innerHTML = '<button data-testid="sound-sticker-button"></button>';
+  });
+  try {
+    const task = connector.prepare({ ...ticket, requireSound: true });
+    await vi.advanceTimersByTimeAsync(16_000); await task;
+    expect(events.at(-1)).toMatchObject({ type: 'stickerPrepared', found: scenario !== 'absent' });
+    const sending = connector.send(ticket, Date.now() + 5000);
+    await vi.advanceTimersByTimeAsync(5000); await sending;
+    const clicked = scenario === 'ready' || scenario === 'unconfirmed';
+    expect(click).toHaveBeenCalledTimes(Number(clicked));
+    expect(events.at(-1)).toMatchObject({ type: 'stickerSent', clicked, confirmed: scenario === 'ready' });
+  } finally { connector.stop(); }
+});

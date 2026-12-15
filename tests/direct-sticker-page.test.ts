@@ -446,3 +446,76 @@ test('benign header status changes during upload do not change the bound title',
   page.document.querySelector('#main header small').textContent = 'online';
   expect(await pending).toMatchObject({ outcome: 'confirmed', attempted: true });
 });
+
+const source = 'false_88888@g.us_STICKER1_123@lid';
+async function prepareSound(animated = true) {
+  const { args } = await prepare(animated);
+  if (args.phase !== 'send') throw new Error('Expected send');
+  const hash = createHash('sha256').update('fixture sound').digest('base64');
+  const exif = Buffer.from('\0' + JSON.stringify({ 'sound-sha256': hash }));
+  const chunk = Buffer.alloc(8 + exif.length + exif.length % 2);
+  chunk.write('EXIF'); chunk.writeUInt32LE(exif.length, 4); exif.copy(chunk, 8);
+  const bytes = Buffer.concat([Buffer.from(args.base64, 'base64'), chunk]);
+  bytes.writeUInt32LE(bytes.length - 8, 4);
+  const digest = createHash('sha256').update(bytes).digest();
+  const stickerAudio = { filehash: hash, mediaKey: 'fixture-only-key', mimetype: 'audio/mp4', size: 1234 };
+  const sticker = { type: 'sticker', id: source, filehash: digest.toString('base64'), stickerAudio };
+  const gate = vi.fn((audio: any, _chat: any) => audio);
+  const modules: Record<string, any> = { WAWebSoundStickerUtils: { getSendableStickerAudio: gate } };
+  const original = page.require;
+  page.require = (name: string) => modules[name] ?? original(name);
+  const sendSpy = vi.spyOn(page.require('WAWebSendMsgChatAction'), 'addAndSendMsgToChat');
+  return { args: { ...args, base64: bytes.toString('base64'), expectedHash: digest.toString('hex'), sound: { hash, source: undefined as string | undefined } },
+    sticker, modules, gate, sendSpy };
+}
+
+test.each(['chat', 'favorite', 'recent', 'stored favorite', 'original message'])('a %s supplies sound to one direct sticker with no key in the result', async from => {
+  const animated = from !== 'favorite';
+  const { args, sticker, modules, gate, sendSpy } = await prepareSound(animated);
+  const get = vi.fn(() => ({ sticker }));
+  if (from === 'chat') modules.WAWebMediaStorage = { getKnownMediaObject: () => ({ associatedMsgs: () => [sticker] }) };
+  if (from === 'favorite') modules.WAWebFavoriteStickerCollection = { FavoriteStickerCollection: { get } };
+  if (from === 'recent') modules.WAWebRecentStickerCollectionMd = { RecentStickerCollectionMd: { get } };
+  if (from === 'stored favorite') modules.WAWebSchemaFavoriteStickers = { getFavoriteStickersTable: () => ({ get }) };
+  const messages = vi.fn(async () => ({ messages: [sticker] }));
+  page.require('WAWebCollections').Msg.getMessagesById = messages;
+  if (from === 'original message') args.sound.source = source;
+  const result = await send(args);
+  expect(result).toMatchObject({ outcome: 'confirmed', attempted: true, code: 'none' });
+  expect(JSON.stringify(result)).not.toContain('fixture-only-key');
+  if (from === 'original message') expect(messages).toHaveBeenCalledExactlyOnceWith([source]);
+  else if (from !== 'chat') expect(get).toHaveBeenCalledExactlyOnceWith(sticker.filehash);
+  expect(gate).toHaveBeenCalledWith(sticker.stickerAudio, page.require('WAWebCollections').Chat.getActive().id);
+  expect(page.fixtureDirectUploads).toHaveLength(1);
+  expect(sendSpy).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({ type: 'sticker', isAnimated: animated, stickerAudio: sticker.stickerAudio }));
+});
+
+test.each(['missing', 'changed store shape', 'wrong source', 'other image', 'other sound', 'oversized', 'ineligible', 'gate lost', 'missing ack audio'])('sound sticker fails safely for %s', async failure => {
+  const { args, sticker, gate, sendSpy } = await prepareSound();
+  args.sound.source = source;
+  page.require('WAWebCollections').Msg.getMessagesById = async () => ({ messages: failure === 'changed store shape' ? {} : failure === 'missing' ? [] : [sticker] });
+  if (failure === 'wrong source') sticker.id += '2';
+  if (failure === 'other image') sticker.filehash = 'another-image';
+  if (failure === 'other sound') sticker.stickerAudio.filehash = 'another-audio';
+  if (failure === 'oversized') sticker.stickerAudio.size = 1_000_001;
+  if (failure === 'ineligible') gate.mockReturnValue(undefined);
+  if (failure === 'gate lost') gate.mockReturnValueOnce(sticker.stickerAudio).mockReturnValue(undefined);
+  if (failure === 'missing ack audio') sendSpy.mockImplementationOnce((_chat: any, msg: any) =>
+    [Promise.resolve({ ...msg, ack: 1, stickerAudio: undefined }), Promise.resolve(true)]);
+  const result = await send(args);
+  const attempted = failure === 'missing ack audio';
+  expect(result).toMatchObject({ outcome: attempted ? 'unknown' : 'not-sent', code: attempted ? 'unconfirmed' : 'sound-unavailable', attempted });
+  expect(page.fixtureDirectUploads).toHaveLength(attempted || failure === 'gate lost' ? 1 : 0);
+  expect(sendSpy).toHaveBeenCalledTimes(attempted ? 1 : 0);
+});
+
+test('a chat change while loading a saved sound never uploads or sends a sticker', async () => {
+  const { args, sticker, sendSpy } = await prepareSound();
+  args.sound.source = source;
+  page.require('WAWebCollections').Msg.getMessagesById = async () => {
+    page.fixtureDirectSetPeer('999999@g.us'); page.fixtureDirectSetPeer('123456@c.us');
+    return { messages: [sticker] };
+  };
+  expect(await send(args)).toMatchObject({ code: 'chat-changed', attempted: false, uploaded: false });
+  expect(sendSpy).not.toHaveBeenCalled();
+});

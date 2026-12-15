@@ -33,14 +33,14 @@ export const STICKER_MAKER_WATCHDOG_MS = 8000;
 
 export type StickerRoute = 'maker' | 'picker' | 'direct';
 export type StickerSendBlockedReason = 'busy' | 'no-chat';
-export type StickerReason = 'chat-changed' | 'editor-unavailable' | 'unconfirmed' | 'draft';
+export type StickerReason = 'sound-unavailable' | 'chat-changed' | 'editor-unavailable' | 'unconfirmed' | 'draft';
 export type StickerSendOutcome = 'confirmed' | 'not-sent' | 'unknown';
 // Fixed diagnostic codes only: never page text, identifiers or sticker bytes.
 export const stickerMakerDetails = ['maker-busy', 'main-not-found', 'editor-preopen', 'draft-present', 'draft-appeared', 'invalid-image', 'invalid-webp', 'hash-mismatch', 'attach-not-found', 'attach-ambiguous', 'menu-preopen', 'attach-click-failed', 'item-not-found', 'item-ambiguous', 'menu-unavailable', 'item-click-failed', 'input-not-found', 'input-ambiguous', 'input-changed', 'disclose-denied', 'file-assignment-failed', 'editor-timeout', 'editor-cleanup-failed', 'editor-send-ambiguous', 'editor-changed', 'caption-present', 'preparation-lost', 'send-denied', 'send-click-failed', 'confirm-timeout', 'chat-changed', 'cancelled', 'preparation-timeout', 'maker-error'] as const;
 export type StickerMakerDetail = typeof stickerMakerDetails[number];
 export type StickerTarget = Pick<Snapshot, 'chatId' | 'name' | 'revision'>;
 export type StickerSend = { id: string; nonce: string; name: string; route: StickerRoute; animated: boolean; state: 'finding' | 'preparing' | 'sending' | 'sent' | 'missing' | 'failed' | 'cancelled'; sent?: StickerSendOutcome; reason?: StickerReason; detail?: StickerMakerDetail };
-export type StickerTicket = { id: string; nonce: string; target: StickerTarget; route?: StickerRoute; directDestination?: { wid: string; type: 'user' | 'group' | 'lid'; title: string } };
+export type StickerTicket = { id: string; nonce: string; target: StickerTarget; requireSound?: boolean; route?: StickerRoute; directDestination?: { wid: string; type: 'user' | 'group' | 'lid'; title: string } };
 export type StickerAuthorization = { nonce: string; phase: 'disclose' | 'send'; snapshot: Snapshot };
 export function sameStickerChat(target: StickerTarget, snapshot: Snapshot) {
   // Picker sending does not require a composer; identity and revision still

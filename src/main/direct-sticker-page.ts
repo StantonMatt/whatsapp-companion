@@ -201,6 +201,50 @@ export async function directStickerMain(readTitle: typeof readChatTitle, args: D
     }
     if (!me) fail('module-shape', 'WAWebUserPrefsMeUser.identity unavailable');
     assertChat();
+    // Keep WhatsApp's encrypted audio descriptor entirely in this invocation.
+    // Both hashes must match, even for a saved message ID or a keyed cache hit.
+    const sound = args.sound;
+    let stickerAudio: any;
+    const sendable = (audio: any) => {
+      if (!sound || !audio || audio.filehash !== sound.hash || !Number.isSafeInteger(audio.size) ||
+        audio.size <= 0 || audio.size > 1_000_000) return false;
+      try { return page.require!('WAWebSoundStickerUtils').getSendableStickerAudio(audio, chat.id) === audio; }
+      catch { return false; }
+    };
+    if (sound) {
+      const consider = (item: any) => {
+        if (!stickerAudio && (item?.filehash ?? item?.mediaData?.filehash) === filehash &&
+          sendable(item.stickerAudio)) stickerAudio = item.stickerAudio;
+      };
+      const considerMessage = (msg: any) => { if (msg?.type === 'sticker') consider(msg); };
+      // A given version may have only one of these collections loaded.
+      const lookup = (read: () => any) => {
+        if (stickerAudio) return;
+        try { return read(); } catch { return undefined; }
+      };
+      const media = lookup(() => page.require!('WAWebMediaStorage').getKnownMediaObject(filehash));
+      lookup(() => media?.associatedMsgs().forEach(considerMessage));
+      lookup(() => media?.associatedStickers().forEach(consider));
+      consider(lookup(() => page.require!('WAWebFavoriteStickerCollection').FavoriteStickerCollection.get(filehash)?.sticker));
+      consider(lookup(() => page.require!('WAWebRecentStickerCollectionMd').RecentStickerCollectionMd.get(filehash)?.sticker));
+      consider(lookup(() => page.require!('WAWebRecentStickerCollection').RecentStickerCollection.get(filehash)));
+      // Collections can still be cold after a restart. Read only exact keys,
+      // without opening the picker, switching chats or enumerating history.
+      const saved = async (read: () => any) => {
+        if (stickerAudio) return;
+        assertChat();
+        try { return await waitFor<any>(read); } catch { checkDeadline(); }
+      };
+      const source = sound.source;
+      if (source && !stickerAudio) {
+        const row = await saved(() => Collections.Msg.getMessagesById([source]));
+        if (Array.isArray(row?.messages)) considerMessage(row.messages.find((msg: any) => msg?.id?.toString() === source));
+      }
+      if (!stickerAudio) consider((await saved(() => page.require!('WAWebSchemaFavoriteStickers').getFavoriteStickersTable().get(filehash)))?.sticker);
+      if (!stickerAudio) consider((await saved(() => page.require!('WAWebSchemaRecentStickers').getRecentStickersTable().get(filehash)))?.sticker);
+      assertChat();
+      if (!stickerAudio) fail('sound-unavailable');
+    }
     const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
     const mediaKey = Array.from(crypto.getRandomValues(new Uint8Array(32)), n => alphabet[n % alphabet.length]).join('');
     controller = new AbortController();
@@ -216,7 +260,9 @@ export async function directStickerMain(readTitle: typeof readChatTitle, args: D
     if (key.fromMe !== true || !key.remote?.equals(chat.id)) fail('key-shape');
     const ephemeral = await waitFor(() => Ephemeral.getEphemeralFields(chat));
     if (!ephemeral || typeof ephemeral !== 'object' || Array.isArray(ephemeral)) fail('module-shape', 'WAWebGetEphemeralFieldsMsgActionsUtils.getEphemeralFields result invalid');
+    if (sound && !sendable(stickerAudio)) fail('sound-unavailable');
     const message = { ...ephemeral, ...upload, clientUrl: upload.url, deprecatedMms3Url: upload.url, uploadhash: upload.encFilehash,
+      ...(sound ? { stickerAudio } : {}),
       filehash, size: file.size, mimetype: 'image/webp', type: 'sticker', isAnimated: animated, fullWidth: width, fullHeight: height,
       id: key, from: me, to: chat.id, ack: 0, local: true, self: 'out', t: Math.floor(Date.now() / 1000), isNewMsg: true, body: undefined, caption: undefined };
     delete (message as any).__x_id;
@@ -236,7 +282,8 @@ export async function directStickerMain(readTitle: typeof readChatTitle, args: D
     const settle = (promise: PromiseLike<any>) => Promise.resolve(promise).then(value => ({ value }), () => ({ value: null }));
     const model = (await waitFor(() => settle(tuple[0]))).value;
     await waitFor(() => settle(tuple[1]));
-    if (model && model.type === 'sticker' && model.ack >= 1 && serialized(model.to) === args.destination.wid && model.to.equals(chat.id) && model.id?.fromMe === true &&
+    if (model && model.type === 'sticker' && (!sound || model.stickerAudio?.filehash === sound.hash) &&
+      model.ack >= 1 && serialized(model.to) === args.destination.wid && model.to.equals(chat.id) && model.id?.fromMe === true &&
       model.id.remote?.equals(chat.id) && model.id.toString?.() === key.toString()) {
       code = 'none'; return result('confirmed', 'finished', model);
     }

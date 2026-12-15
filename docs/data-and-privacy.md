@@ -22,7 +22,7 @@ Data normally lives in:
 | macOS | `~/Library/Application Support/WhatsApp Companion/` |
 
 - `companion.json` holds settings, aggregate style traits, hashed conversation anchors, sticker metadata and attempt budgets.
-- `stickers/<sha256>.webp` holds the original sticker bytes.
+- `stickers/<sha256>.webp` holds the original sticker bytes, including any embedded link to a sound. For a sound sticker observed in a chat, the local manifest can also retain one source message ID (which can include chat and participant IDs) so WhatsApp can find it again after a restart. Deleting the sticker removes this reference. Before downgrading, keep a backup of the library and manifest from the earlier version. Older builds cannot read manifests with this new field. Audio files and their decryption keys stay in WhatsApp. Companion sends neither the source ID nor the audio to AI providers.
 - `credentials.json` holds OS-encrypted keys and backend selection.
 - WhatsApp session data stays in `Partitions/whatsapp`.
 - Files are atomically replaced with owner-only permissions (sticker folder 0700, files 0600). On Linux, writes flush both the file and its containing directory.
@@ -58,7 +58,7 @@ Nothing is sent to an AI provider while **AI features** is off. With it on, requ
 - A pasted key travels once from the local sandboxed settings renderer to main through validated IPC. Main validates and OS-encrypts it; status returns only presence booleans. Only unsaved pasted text is held temporarily in the local settings field, and fields clear on successful save, Cancel/Escape and page/panel close.
 - Keys never enter WhatsApp, status, diagnostics or logs. Provider HTTPS destinations are fixed, redirects are refused, and raw error bodies are not shown.
 - Automatic replies and native card sticker sends recheck one-use main-process authorization immediately before native activation. Automatic-send authorization expires within two seconds of main-process dispatch and before permitted hours end.
-- For the opt-in direct sticker route, main executes one fixed bundled main-world function with bounded, validated arguments, binds the active chat's exact WID to the local-click ticket, and consumes one attempt before dispatch. No main-world callable API or preload bridge is installed. A returned sticker model with ack ≥ 1 and the bound destination confirms the send.
+- For the opt-in direct sticker route, main executes one fixed bundled main-world function with bounded, validated arguments, binds the active chat's exact WID to the local-click ticket, and consumes one attempt before dispatch. No main-world callable API or preload bridge is installed. A returned sticker model with ack ≥ 1 and the bound destination confirms the send. For sound stickers the returned model must also identify the same audio track.
 - Sticker cancellation revokes finding and preparing tickets. Maker image disclosure and its final Send click have separate one-use authorizations; the isolated connector retains destination continuity only for the app-owned editor transition. Once clicked, sending finishes and reports its result.
 - Incoming messages and custom instructions cannot grant permission to send.
 

@@ -675,3 +675,15 @@ test('an unavailable composer routes static through the picker in a recognized c
   t.result(nonce, true, true);
   expect(t.send).toMatchObject({ route: 'picker', state: 'sent' });
 });
+
+test.each([true, false])('sound stickers can only use direct or a sound-checked picker, even for still requests (animated %s)', animated => {
+  expect(stickerRoute(snapshot, animated, undefined, true, true)).toBe('direct');
+  for (const still of [undefined, true] as const) {
+    const route = stickerRoute(snapshot, animated, still, false, true);
+    expect(route).toBe('picker');
+    const t = new StickerTransfer();
+    expect(t.begin(id, nonce, destinationToken, snapshot, 0, route, animated, true).requireSound).toBe(true);
+    t.timeout(nonce);
+    expect(t.send).toMatchObject({ state: 'failed', sent: 'not-sent', reason: 'sound-unavailable' });
+  }
+});

@@ -58,6 +58,8 @@ export class StickerInbox {
     }
     // Fingerprints are main-owned, never accepted from discovery input.
     const { fingerprint: _ignored, ...observation } = sticker;
+    // A picker observation has no message of its own. Keep a pending chat source.
+    observation.soundSource ??= this.pending.get(sticker.id)?.soundSource;
     this.pending.set(sticker.id, observation); this.bytes = bytes;
     this.schedule();
   }
@@ -159,14 +161,16 @@ export class StickerInbox {
         }
         for (const sticker of eligible) {
           try {
-            const size = storedSticker(sticker.image, sticker.id).bytes.length;
+            const { bytes, soundHash } = storedSticker(sticker.image, sticker.id);
+            const size = bytes.length;
             const exact = state.stickers.find(s => s.id === sticker.id);
-            const duplicate = !exact && sticker.fingerprint && state.stickers.find(s => {
+            // A matching first frame says nothing about which audio belongs to it.
+            const duplicate = !exact && soundHash === undefined && sticker.fingerprint && state.stickers.find(s => {
               if (!s.fingerprint || !nearSticker(sticker.fingerprint!, s.fingerprint)) return false;
               try {
                 // Includes additions in this batch, which are not in Store.state yet.
                 const verified = this.store.stickerFiles.read(s.id);
-                return verified.bytes.length === s.size && verified.animated === (s.kind === 'animated');
+                return verified.soundHash === undefined && verified.bytes.length === s.size && verified.animated === (s.kind === 'animated');
               } catch { return false; }
             });
             if (duplicate) duplicate.lastSeen = Math.max(duplicate.lastSeen, sticker.lastSeen);
@@ -174,7 +178,10 @@ export class StickerInbox {
               if (!exact && (state.stickers.length >= MAX_LIBRARY_STICKERS || state.stickers.reduce((total, s) => total + s.size, size) > MAX_LIBRARY_BYTES)) { capacity.add(sticker.id); permanent.add(sticker.id); continue; }
               // Blobs are durable and re-verified before the manifest references them.
               const metadata = this.store.stickerFiles.write(sticker, true);
-              if (exact) { exact.size = metadata.size; exact.kind = metadata.kind; }
+              if (exact) {
+                exact.size = metadata.size; exact.kind = metadata.kind;
+                if (metadata.soundSource) exact.soundSource = metadata.soundSource;
+              }
               upsertSticker(state.stickers, metadata);
             }
           } catch (error) {
